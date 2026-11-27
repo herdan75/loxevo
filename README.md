@@ -12,7 +12,7 @@ Eigene LoxBerry-Zentrale für Alexa, Echo-TTS und Loxone.
 
 ### Update 1.0.32
 
-Gespeicherte Befehlstexte und Gerätezuordnungen bleiben erhalten. Ohne expliziten Rückmeldemodus spricht LoxEvo ein einfaches „OK“ nach dem Schalten nicht mehr. Wer es weiterhin hören möchte, wählt unter **Konfiguration → Alexa TTS → Rückmeldung nach Alexa-Befehlen** den Modus **Wie im einzelnen Befehl eingestellt (auch „OK“)**. Bei normalen Lichtbefehlen verhindert **Keine zusätzliche Ansage** in der Befehlskarte eine zweite Antwort von LoxEvo. Normale TTS-Meldungen und Alarme sind davon nicht betroffen.
+Gespeicherte Befehlstexte und Gerätezuordnungen bleiben erhalten. Ohne expliziten Rückmeldemodus spricht LoxEvo ein einfaches „OK“ nach dem Schalten nicht mehr. Wer es weiterhin hören möchte, wählt unter **Konfiguration → Alexa TTS → Ansageregel für alle Alexa-Befehle** den Modus **Befehlseinstellung inklusive „OK“**. Bei normalen Lichtbefehlen verhindert **Keine zusätzliche Ansage** in der Befehlskarte eine zweite Antwort von LoxEvo. Normale TTS-Meldungen und Alarme sind davon nicht betroffen.
 
 ### Update 1.0.31
 
@@ -307,15 +307,15 @@ Pro Befehl kann ausserdem gesteuert werden, ob er als eigenes Alexa-Gerät angeb
 
 Wenn ein Aus-Befehl nicht als Alexa-Gerät angeboten wird, braucht Alexa trotzdem ein sichtbares Ziel für die Sprache. Für Sätze wie `Alexa, Licht Küche aus` empfiehlt sich entweder ein sichtbares Basis-Gerät `Licht Küche` mit passendem Aus-Befehl oder eine Alexa-Gruppe `Küche`, in der die sichtbaren Küchen-Geräte liegen.
 
-**Wer sagt „OK“?** Alexas eigene Antwort und die optionale Sprachausgabe von LoxEvo sind unabhängig. Unter **Konfiguration → Alexa TTS → Rückmeldung nach Alexa-Befehlen** lässt sich zentral auswählen:
+**Wer sagt „OK“?** Alexas eigene Antwort und die optionale Sprachausgabe von LoxEvo sind unabhängig. Unter **Konfiguration → Alexa TTS → Ansageregel für alle Alexa-Befehle** legst du fest, welche Ansagen aus den Befehlskarten erlaubt sind:
 
-- **Gewählte Texte und Phrasen, kein Standard-„OK“** (Standard): Ein einfacher Text wie „OK“ oder „Okay“ bleibt gespeichert, wird aber nicht gesprochen. Ein individueller Text wie „Nachtbeleuchtung aktiviert“ oder eine ausdrücklich gewählte Phrase wird ausgegeben.
-- **Wie im einzelnen Befehl eingestellt (auch „OK“)**: Wähle diesen Modus, wenn ein als eigener Text eingetragenes „OK“ gesprochen werden soll.
-- **Nur Alexas eigene Rückmeldung**: LoxEvo sendet nach dem Schalten keine zusätzliche Ansage. Ob Alexa selbst spricht oder einen Ton ausgibt, bestimmt Alexa.
+- **Befehlseinstellung ohne reines „OK“** (Standard): Ein einfacher Text wie „OK“ oder „Okay“ bleibt gespeichert, wird aber nicht gesprochen. Ein individueller Text wie „Nachtbeleuchtung aktiviert“ oder eine ausdrücklich gewählte Phrase wird ausgegeben.
+- **Befehlseinstellung inklusive „OK“**: Wähle diesen Modus, wenn ein als eigener Text eingetragenes „OK“ gesprochen werden soll.
+- **Keine LoxEvo-Ansage**: LoxEvo sendet nach dem Schalten keine zusätzliche Ansage. Ob Alexa selbst spricht oder einen Ton ausgibt, bestimmt Alexa.
 
-Pro Befehl ist unter **LoxEvo-Rückmeldung** genau eine Auswahl aktiv: **Keine zusätzliche Ansage**, **Eigener Text** oder **Alexa-Bestätigungsphrase**. Beide Sprachvarianten werden von LoxEvo angefordert. Bei der Phrase wählt Alexa den Wortlaut; dein gespeicherter Text wird nicht mitgesendet. Als Ziel kannst du ein Echo wählen oder die Standard-TTS-Ziele verwenden.
+Unter **LoxEvo-Ansage für diesen Befehl** ist genau eine Auswahl aktiv: **Keine zusätzliche Ansage**, **Eigener Text** oder **Alexa-Bestätigungsphrase**. Beide Sprachvarianten werden von LoxEvo angefordert. Bei der Phrase wählt Alexa den Wortlaut; dein gespeicherter Text wird nicht mitgesendet. Als Ziel kannst du ein Echo wählen oder die Standard-TTS-Ziele verwenden.
 
-**Ausgabe auf** zeigt benannte Echos, erkannte Gruppen aus den Standard-, Alle- oder Alarm-Gerätelisten und das bereits gewählte Ziel. **Weitere Geräte anzeigen** blendet für diesen Befehl auch App-Geräte wie „This Device“ und andere Ziele ein. Gleichnamige Einträge werden durch ihre Gerätekennung unterschieden. Ein gespeichertes Ziel bleibt selbst dann ausgewählt, wenn das Inventar gerade nicht verfügbar ist.
+**Ausgabe auf (Echo oder Gruppe)** zeigt benannte Echos, erkannte Gruppen aus den Standard-, Alle- oder Alarm-Gerätelisten und das bereits gewählte Ziel. **Weitere Geräte anzeigen** blendet für diesen Befehl auch App-Geräte wie „This Device“ und andere Ziele ein. Gleichnamige Einträge werden durch ihre Gerätekennung unterschieden. Ein gespeichertes Ziel bleibt selbst dann ausgewählt, wenn das Inventar gerade nicht verfügbar ist.
 
 Bei gleichgerichteten Hue-Aufträgen innerhalb von zwei Sekunden fordert LoxEvo pro erkanntem Echo nur die erste generische Bestätigung an: „OK“ oder Phrase. Das gilt auch für eine Gruppe und eines ihrer Mitglieder, wenn das lokale Alexa-Inventar die Gruppe auflösen kann. Ohne vollständiges Inventar lassen sich nur gleiche Zielkennungen erkennen. Die Ansage bestätigt den ersten erfolgreichen Auftrag, nicht die ganze Gruppe.
 

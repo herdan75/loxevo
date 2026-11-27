@@ -1,6 +1,6 @@
 # Installation
 
-> **Stand: 1.0.32 auf develop.** Beim Update von 1.0.31 ist keine Konfigurationsmigration nötig. Die Rückmeldetexte bleiben gespeichert; für ein gesprochenes „OK“ den Modus **Wie im einzelnen Befehl eingestellt (auch „OK“)** wählen. Bei älteren Installationen die Geräte-ID-Migration unter [Updates](#updates) beachten. [Prüfumfang und Grenzen](docs/validation-confirmations.md).
+> **Stand: 1.0.32 auf develop.** Beim Update von 1.0.31 ist keine Konfigurationsmigration nötig. Die Rückmeldetexte bleiben gespeichert; für ein gesprochenes „OK“ den Modus **Befehlseinstellung inklusive „OK“** wählen. Bei älteren Installationen die Geräte-ID-Migration unter [Updates](#updates) beachten. [Prüfumfang und Grenzen](docs/validation-confirmations.md).
 
 Diese Anleitung beschreibt den Docker-Weg. Private Daten werden erst nach der Installation lokal im Ordner `data/` angelegt oder über die Web-UI eingetragen.
 

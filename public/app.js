@@ -212,6 +212,7 @@ saveAdminTokenBtn?.addEventListener('click', () => saveAdminToken(saveAdminToken
 disableAdminTokenBtn?.addEventListener('click', () => disableAdminToken(disableAdminTokenBtn));
 ttsHelpBtn?.addEventListener('click', () => toggleTtsHelp());
 ttsDevicesHelpBtn?.addEventListener('click', () => toggleHelpBox(ttsDevicesHelpBtn, ttsDevicesHelpText));
+document.querySelector('#confirmationPolicyHelpBtn').addEventListener('click', (event) => toggleHelpBox(event.currentTarget, document.getElementById('confirmationPolicyHelp')));
 ttsReconnectBtn?.addEventListener('click', () => reconnectTts(ttsReconnectBtn));
 discoveryHelpBtn?.addEventListener('click', () => toggleDiscoveryHelp());
 bindStaticHelpTooltips();
@@ -3367,18 +3368,18 @@ function createCommandCard(commandKey, command) {
       <span class="compact-help inline-help-text" hidden>Wenn aktiv, wird dieser aktive Befehl bei der Alexa-Gerätesuche als eigenes virtuelles Gerät in der Alexa-App sichtbar und kann dort für Sprache, App-Bedienung und Routinen genutzt werden. Wenn deaktiviert, bleibt der Befehl nur innerhalb von LoxEvo nutzbar, sofern Befehl verwenden aktiv ist. Befehle, die im Feld Aus-Befehl beim Ausschalten eingetragen werden, sollten meist nicht zusätzlich als Alexa-Gerät angeboten werden, sonst können Gruppen oder Routinen denselben Aus-Befehl doppelt auslösen.</span>
     </label>
     <div class="option-label command-confirmation-block">
-      <span class="option-label-head">LoxEvo-Rückmeldung<button type="button" class="info-button info-button-small inline-help-button" aria-expanded="false" aria-label="LoxEvo-Rückmeldung erklären">i</button></span>
+      <span class="option-label-head">LoxEvo-Ansage für diesen Befehl<button type="button" class="info-button info-button-small inline-help-button" aria-expanded="false" aria-label="Ansage und Ausgabeziel für diesen Befehl erklären">i</button></span>
       <div class="command-confirmation-control">
-        <select class="command-confirmation-kind" aria-label="Art der zusätzlichen Rückmeldung">
+        <select class="command-confirmation-kind" aria-label="LoxEvo-Ansage für diesen Befehl">
           <option value="">Keine zusätzliche Ansage</option>
           <option value="text">Eigener Text</option>
           <option value="phrase">Alexa-Bestätigungsphrase</option>
         </select>
         <input class="command-confirmation-text" aria-label="Rückmeldungstext" type="text" maxlength="300" placeholder="OK">
-        <label class="command-confirmation-target">Ausgabe auf<select class="command-confirmation-device"></select></label>
+        <label class="command-confirmation-target">Ausgabe auf (Echo oder Gruppe)<select class="command-confirmation-device"></select></label>
         <label class="checkbox-row inline command-confirmation-more"><input type="checkbox">Weitere Geräte anzeigen</label>
       </div>
-      <span class="compact-help inline-help-text" hidden>LoxEvo fordert entweder deinen Text oder eine Phrase auf dem gewählten Echo an. Bei der Phrase wählt Alexa die Worte; dein Text wird nicht zusätzlich gesprochen. Alexas eigene Antwort auf den Schaltbefehl ist unabhängig. Mit „Keine zusätzliche Ansage“ spricht nur Alexa, falls sie selbst antwortet.</span>
+      <span class="compact-help inline-help-text" hidden>Wenn die Regel für alle Befehle es erlaubt, spricht das gewählte Echo deinen Text oder eine Phrase, deren Wortlaut Alexa bestimmt. „Standard-TTS-Ziele“ verwendet die konfigurierten Geräte, nicht automatisch das angesprochene Echo.</span>
     </div>
   `;
   alexa.querySelector('.command-alexa-mode').value = command.alexaMode === 'action' ? 'action' : 'switch';

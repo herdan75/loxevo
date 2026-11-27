@@ -294,15 +294,18 @@ sudo sh tools/install-discovery-helper.sh</code></pre>
               <input id="ttsEnabled" type="checkbox">
               <span>TTS aktivieren</span>
             </label>
-            <label>
-              Rückmeldung nach Alexa-Befehlen
-              <select id="ttsCommandConfirmationMode">
-                <option value="custom">Gewählte Texte und Phrasen, kein Standard-„OK“</option>
-                <option value="configured">Wie im einzelnen Befehl eingestellt (auch „OK“)</option>
-                <option value="alexa">Nur Alexas eigene Rückmeldung</option>
+            <div class="option-label confirmation-policy-field">
+              <div class="option-label-head">
+                <label for="ttsCommandConfirmationMode">Ansageregel für alle Alexa-Befehle</label>
+                <button id="confirmationPolicyHelpBtn" type="button" class="info-button info-button-small" aria-expanded="false" aria-controls="confirmationPolicyHelp" aria-label="Ansageregel für alle Alexa-Befehle erklären">i</button>
+              </div>
+              <select id="ttsCommandConfirmationMode" aria-describedby="confirmationPolicyHelp">
+                <option value="custom">Befehlseinstellung ohne reines „OK“</option>
+                <option value="configured">Befehlseinstellung inklusive „OK“</option>
+                <option value="alexa">Keine LoxEvo-Ansage</option>
               </select>
-              <span class="field-note">Ob Alexa selbst spricht oder einen Ton ausgibt, entscheidet Alexa. Zusätzliche Texte oder Phrasen gehen an das gewählte TTS-Ziel, nicht automatisch an den angesprochenen Echo. Meldungen und Alarme bleiben unverändert.</span>
-            </label>
+              <span id="confirmationPolicyHelp" hidden>Die Regel hat Vorrang vor den Befehlskarten und löst selbst keine Ansage aus. Ohne reines „OK“ bleibt der Text „OK“ stumm; andere Texte und gewählte Phrasen sind erlaubt. Alexas eigene Antwort, normale TTS-Meldungen und Alarme bleiben unverändert.</span>
+            </div>
             <label>
               Cookie-Datei
               <input id="ttsCookieFile" type="text" placeholder="/config/Node.txt">

@@ -80,6 +80,31 @@ test('UI regression workflows and responsive layouts', async (t) => {
     await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
     assert.equal(await page.locator('#ttsCommandConfirmationMode').inputValue(), 'alexa');
   });
+  await t.test('global policy and per-command output have distinct labels and read-only help', async () => {
+    await reset();
+    await page.evaluate(() => {
+      showView('configView');
+      for (const field of [ttsCommandConfirmationMode, document.querySelector('[data-command-original="test_0"]')]) {
+        for (let node = field.closest('details'); node; node = node.parentElement.closest('details')) node.open = true;
+      }
+    });
+    const rule = page.getByRole('combobox', { name: 'Ansageregel für alle Alexa-Befehle', exact: true });
+    assert.equal(await rule.inputValue(), 'custom');
+    const globalInfo = page.getByRole('button', { name: 'Ansageregel für alle Alexa-Befehle erklären' });
+    await globalInfo.click();
+    assert.match(await page.getByRole('tooltip').innerText(), /Vorrang vor den Befehlskarten/);
+    await page.keyboard.press('Escape');
+    assert.equal(await globalInfo.getAttribute('aria-expanded'), 'false');
+    const card = page.locator('[data-command-original="test_0"]');
+    assert.equal(await card.getByRole('combobox', { name: 'LoxEvo-Ansage für diesen Befehl', exact: true }).inputValue(), 'text');
+    assert.equal(await card.getByRole('combobox', { name: 'Ausgabe auf (Echo oder Gruppe)', exact: true }).inputValue(), '');
+    const info = card.getByRole('button', { name: 'Ansage und Ausgabeziel für diesen Befehl erklären' });
+    await info.press('Enter');
+    assert.match(await page.getByRole('tooltip').innerText(), /nicht automatisch das angesprochene Echo/);
+    await page.keyboard.press('Escape');
+    assert.equal(await info.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.evaluate(() => configDirty), false);
+  });
   await t.test('phrase and text are exclusive; a saved OK survives switching and reload', async () => {
     await reset();
     const original = fixture().commands.test_0.confirmation;

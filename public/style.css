@@ -1406,7 +1406,7 @@ legend {
   }
 }
 
-label {
+label, .confirmation-policy-field {
   display: grid;
   gap: 6px;
   color: var(--muted);

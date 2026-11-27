@@ -4,6 +4,7 @@ Alle nennenswerten Änderungen an LoxEvo werden in dieser Datei gesammelt.
 
 ## Unveröffentlicht
 
+- Die Beschriftungen und Infobuttons unterscheiden die Ansageregel für alle Alexa-Befehle von der Ansage und dem Ausgabeziel eines einzelnen Befehls. Gespeicherte Einstellungen und Sprachausgabe bleiben unverändert.
 - **Ausgabe auf** in der Befehlskarte zeigt standardmässig nur benannte Echos, konfigurierte Gruppen und das gespeicherte Ziel. Weitere Geräte lassen sich pro Karte einblenden; bestehende Zuordnungen bleiben auch ohne Geräteinventar erhalten.
 
 ## 1.0.32 - 2026-11-27

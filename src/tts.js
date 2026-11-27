@@ -2123,6 +2123,9 @@ function normalizeDeviceList(value) {
         serial
       ),
       type: firstText(device.deviceTypeFriendlyName, device.deviceFamily, device.deviceType, device.productName),
+      family: firstText(device.deviceFamily),
+      isGroup: (Array.isArray(device.clusterMembers) && device.clusterMembers.length > 0)
+        || /^(?:WHA|GROUP)$/i.test(firstText(device.deviceFamily, device.deviceType)),
       online: device.online !== false && device.available !== false && device.isConnected !== false
     });
   });

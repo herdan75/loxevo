@@ -107,6 +107,55 @@ test('UI regression workflows and responsive layouts', async (t) => {
     assert.deepEqual(fields, ['phrase', true, 'K', false, 'OK']);
     assert.deepEqual(persisted.commands.test_0.confirmation, original);
   });
+  await t.test('confirmation targets filter inventory per card and keep saved, missing and newly selected devices', async () => {
+    await reset();
+    persisted.tts.allDevices = ['home', 'tv', 'offline', 'app1', 'g2'];
+    persisted.commands.test_0.confirmation.device = 'app1';
+    persisted.commands.test_1.confirmation.device = 'missing';
+    await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
+    await page.evaluate(() => {
+      ttsDevices = [
+        { serial: 'echo', name: 'Küche', family: 'ECHO', type: 'Lautsprecher' },
+        { serial: 'dot', name: 'Echo Dot Bad', type: 'A12345ABC' },
+        { serial: 'home', name: 'Wohnbereich', isGroup: true },
+        { serial: 'g2', name: 'g2', isGroup: true },
+        { serial: 'other', name: 'Echo-Gruppe', type: 'Echo', isGroup: true },
+        { serial: 'tv', name: 'Echo-TV', family: 'FIRE_TV' },
+        { serial: 'app1', name: 'This Device', type: 'Mobile' },
+        { serial: 'app2', name: 'This Device', family: 'ECHO' },
+        { serial: 'unnamed', name: 'unnamed', family: 'ECHO' }
+      ];
+      showView('configView');
+      for (const key of ['test_0', 'test_1']) {
+        let node = document.querySelector(`[data-command-original="${key}"]`);
+        while (node) { if (node.tagName === 'DETAILS') node.open = true; node = node.parentElement; }
+      }
+    });
+    const picker = (key) => page.locator(`[data-command-original="${key}"] .command-confirmation-device`);
+    const values = (select) => select.locator('option').evaluateAll(opts => opts.map(o => o.value));
+    const select = picker('test_0'), second = picker('test_1');
+    const more = page.locator('[data-command-original="test_0"]').getByRole('checkbox', { name: 'Weitere Geräte anzeigen' });
+    await select.focus(); await second.focus();
+    const preferred = ['', 'echo', 'dot', 'home', 'g2'];
+    assert.deepEqual(await values(select), [...preferred, 'app1']);
+    assert.deepEqual(await values(second), [...preferred, 'missing']);
+    assert.equal(await second.inputValue(), 'missing');
+    await more.check();
+    assert.deepEqual(await values(select), [...preferred, 'other', 'tv', 'app1', 'app2', 'unnamed', 'offline']);
+    assert.deepEqual(await select.locator('option').allTextContents().then(labels => labels.filter(l => l.startsWith('This Device'))), ['This Device (app1)', 'This Device (app2)']);
+    assert.equal(await select.inputValue(), 'app1');
+    assert.deepEqual(await values(second), [...preferred, 'missing']);
+    assert.equal(await page.evaluate(() => configDirty), false);
+    await select.selectOption('app2'); await more.uncheck();
+    assert.equal(await select.inputValue(), 'app2');
+    assert.deepEqual(await values(select), [...preferred, 'app1', 'app2']);
+    await page.evaluate(() => saveConfig(saveBtn));
+    assert.equal(persisted.commands.test_0.confirmation.device, 'app2');
+    assert.equal(persisted.commands.test_1.confirmation.device, 'missing');
+    assert.deepEqual(persisted.tts.allDevices, ['home', 'tv', 'offline', 'app1', 'g2']);
+    await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
+    assert.equal(await select.inputValue(), 'app2');
+  });
   await t.test('trace button selects only the switch and TTS result with the same ID', async () => {
     await reset();
     const details = await page.evaluate(() => {

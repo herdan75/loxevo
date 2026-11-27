@@ -2,6 +2,10 @@
 
 Alle nennenswerten Änderungen an LoxEvo werden in dieser Datei gesammelt.
 
+## Unveröffentlicht
+
+- **Ausgabe auf** in der Befehlskarte zeigt standardmässig nur benannte Echos, konfigurierte Gruppen und das gespeicherte Ziel. Weitere Geräte lassen sich pro Karte einblenden; bestehende Zuordnungen bleiben auch ohne Geräteinventar erhalten.
+
 ## 1.0.32 - 2026-11-27
 
 - Pro Schaltbefehl wahlweise eigener Text oder Alexa-Bestätigungsphrase auf einem gewählten Echo oder den Standardzielen. Die Phrase ersetzt die Textausgabe, ohne den gespeicherten Text zu löschen. Ohne expliziten globalen Modus bleibt ein einfacher OK-Text stumm. Bei zeitnahen gleichgerichteten Aufträgen wird die generische Bestätigung pro erkanntem Echo nur einmal angefordert, auch wenn eine Gruppe und ein enthaltenes Einzelgerät als Ziele gewählt sind. Alexas eigene Antwort, explizite TTS-Meldungen und Alarme bleiben unabhängig.

@@ -3200,13 +3200,29 @@ function matchesCommandViewFilter(commandKey, command, filter) {
   return true;
 }
 
-function populateConfirmationTargets(select, selected) {
-  const names = new Map(ttsDevices.map((device) => [device.serial, device.name || device.serial]));
-  for (const list of ['defaultDevices', 'allDevices', 'alarmDevices']) {
-    for (const id of config?.tts?.[list] || []) if (id && !names.has(id)) names.set(id, id);
+function populateConfirmationTargets(select, saved, showAll) {
+  const selected = select.value;
+  const configured = new Set(['defaultDevices', 'allDevices', 'alarmDevices'].flatMap((key) => config?.tts?.[key] || []));
+  const inventory = new Map(ttsDevices.map((device) => [device.serial, device]));
+  const options = [new Option('Standard-TTS-Ziele', '')];
+  const nameCounts = new Map();
+  for (const { name } of inventory.values()) nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
+  for (const id of new Set([...inventory.keys(), ...configured, saved, selected])) {
+    if (!id) continue;
+    const device = inventory.get(id);
+    const name = device?.name?.trim();
+    const genericName = /^(?:this device|dieses gerät)$/i.test(name || '');
+    const type = [device?.family, device?.type].filter(Boolean).join(' ');
+    const unknownType = !type || (!device.family && /^A[A-Z0-9]{7,}$/.test(type));
+    const namedEcho = name && name !== id && (/\becho(?:\b|_)/i.test(type) || (unknownType && isEchoDevice(device)));
+    const preferred = !genericName && (device?.isGroup ? configured.has(id) : namedEcho);
+    if (!showAll && id !== saved && id !== selected && !preferred) continue;
+    let label = name || id;
+    if (!device) label += ' (nicht im Inventar)';
+    else if (name && name !== id && nameCounts.get(device.name) > 1) label += ` (${id})`;
+    options.push(new Option(label, id));
   }
-  if (selected && !names.has(selected)) names.set(selected, selected + ' (nicht im Inventar)');
-  select.replaceChildren(new Option('Standard-TTS-Ziele', ''), ...Array.from(names, ([id, name]) => new Option(name, id)));
+  select.replaceChildren(...options);
   select.value = selected;
 }
 
@@ -3360,6 +3376,7 @@ function createCommandCard(commandKey, command) {
         </select>
         <input class="command-confirmation-text" aria-label="Rückmeldungstext" type="text" maxlength="300" placeholder="OK">
         <label class="command-confirmation-target">Ausgabe auf<select class="command-confirmation-device"></select></label>
+        <label class="checkbox-row inline command-confirmation-more"><input type="checkbox">Weitere Geräte anzeigen</label>
       </div>
       <span class="compact-help inline-help-text" hidden>LoxEvo fordert entweder deinen Text oder eine Phrase auf dem gewählten Echo an. Bei der Phrase wählt Alexa die Worte; dein Text wird nicht zusätzlich gesprochen. Alexas eigene Antwort auf den Schaltbefehl ist unabhängig. Mit „Keine zusätzliche Ansage“ spricht nur Alexa, falls sie selbst antwortet.</span>
     </div>
@@ -3381,15 +3398,23 @@ function createCommandCard(commandKey, command) {
   const text = alexa.querySelector('.command-confirmation-text');
   const device = alexa.querySelector('.command-confirmation-device');
   const targetLabel = alexa.querySelector('.command-confirmation-target');
+  const moreLabel = alexa.querySelector('.command-confirmation-more');
+  const more = moreLabel.querySelector('input');
   kind.value = command.confirmation?.enabled ? command.confirmation.kind || 'text' : '';
   text.value = command.confirmation?.text || '';
   const savedDevice = command.confirmation?.device || '';
   device.add(new Option(savedDevice || 'Standard-TTS-Ziele', savedDevice));
-  device.addEventListener('focus', () => populateConfirmationTargets(device, device.value));
+  const refreshTargets = () => populateConfirmationTargets(device, savedDevice, more.checked);
+  device.addEventListener('focus', refreshTargets);
+  card.addEventListener('toggle', () => { if (card.open && kind.value) refreshTargets(); });
+  // This checkbox affects only this list, not the configuration or dirty state.
+  more.addEventListener('input', (event) => event.stopPropagation());
+  more.addEventListener('change', (event) => { event.stopPropagation(); refreshTargets(); });
   const updateFeedbackFields = () => {
     text.hidden = kind.value !== 'text';
     targetLabel.hidden = !kind.value;
-    if (kind.value && device.options.length === 1) populateConfirmationTargets(device, device.value);
+    moreLabel.hidden = !kind.value;
+    if (kind.value && card.open) refreshTargets();
   };
   kind.addEventListener('change', updateFeedbackFields);
   updateFeedbackFields();

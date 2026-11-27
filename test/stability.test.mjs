@@ -253,6 +253,20 @@ test('legacy command keys execute by exact name or canonical alias without migra
   await assert.rejects(client.runCommand('unknown'), /Unbekannter/);
 });
 
+test('cached TTS inventory distinguishes Echo families and groups without exporting their members', async (t) => {
+  const { service } = await fixture(t);
+  service.remote = { serialNumbers: {
+    a: { accountName: 'Küche', deviceFamily: 'ECHO', deviceTypeFriendlyName: 'Lautsprecher', parentClusters: ['g'] },
+    g: { accountName: 'Wohnbereich', clusterMembers: ['a'] },
+    wha: { accountName: 'Oben', deviceFamily: 'WHA', clusterMembers: [] },
+    app: { accountName: 'This Device', deviceFamily: 'MOBILE', clusterMembers: [] }
+  } };
+  const devices = await service.getDeviceInventory({ refresh: false });
+  assert.deepEqual(devices.filter(d => d.isGroup).map(d => d.serial).sort(), ['g', 'wha']);
+  assert.equal(devices.find(d => d.serial === 'a').family, 'ECHO');
+  assert.ok(devices.every(d => !('clusterMembers' in d)));
+});
+
 test('TTS target preview shares native group deduplication without invoking Amazon', async (t) => {
   const { service } = await fixture(t);
   service.remote = { serialNumbers: {

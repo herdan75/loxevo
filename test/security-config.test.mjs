@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { prepareConfig, saveConfig } from '../src/config.js';
-import { writePrivateFile } from '../src/file-security.js';
+import { replacePrivateFiles, writePrivateFile } from '../src/file-security.js';
 import { redactUrl, redactDiagnosticText, sanitizeDiagnosticValue } from '../src/diagnostics.js';
 import { LoxoneClient, assertLoxoneResponse } from '../src/loxone.js';
 import { isValidLoxoneUuid, normalizeLoxoneUuid } from '../src/command-utils.js';
@@ -13,6 +13,20 @@ const uuid = '16aad661-0377-5ccb-ffffba27bfcae6ca';
 const base = () => ({ server: { port: 8080 }, loxone: { baseUrl: 'http://miniserver.invalid', dryRun: true }, commands: {} });
 
 describe('Configuration integrity', () => {
+  it('failed multi-file restore restores old bytes and removes newly created files', async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'loxevo-rollback-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const entries = ['ids', 'cookie', 'config'].map((label) => ({ path: join(dir, label), label, data: 'new' }));
+    await writePrivateFile(entries[0].path, 'old ids');
+    await writePrivateFile(entries[2].path, 'old config');
+    await assert.rejects(replacePrivateFiles(entries, async (path, data, label) => {
+      if (label === 'config') throw new Error('simulated full disk');
+      await writePrivateFile(path, data);
+    }), /full disk/);
+    assert.equal(await readFile(entries[0].path, 'utf8'), 'old ids');
+    assert.equal(await readFile(entries[2].path, 'utf8'), 'old config');
+    assert.deepEqual((await readdir(dir)).sort(), ['config', 'ids']);
+  });
   it('rejects invalid structures and ports before writing and preserves the last file', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'loxevo-config-'));
     const before = process.env.CONFIG_PATH;
@@ -98,6 +112,12 @@ describe('Loxone transport', () => {
     assert.throws(() => assertLoxoneResponse('{"LL":{"Code":"500"}}'), /500/);
     assert.throws(() => assertLoxoneResponse('<LL control="test" Code="403"/>'), /403/);
     assert.doesNotThrow(() => assertLoxoneResponse('arbitrary raw response'));
+    for (const body of ['', 'OK', '<html>Login</html>', '{"LL":{}}', '{"LL":{"Code":"xxx"}}', '{"LL":{"Code":"301"}}']) {
+      assert.throws(() => assertLoxoneResponse(body, true), { code: 'LOXONE_UNCONFIRMED' });
+    }
+    for (const body of ['{"LL":{"code":200}}', '<LL Code="200"/>', '<?xml version="1.0"?>\n<LL Code="200"></LL>']) {
+      assert.doesNotThrow(() => assertLoxoneResponse(body, true));
+    }
     assert.doesNotThrow(() => assertLoxoneResponse('{"LL":{"Code":"200"}}'));
   });
 });

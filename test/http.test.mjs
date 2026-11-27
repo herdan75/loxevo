@@ -5,10 +5,10 @@ import { createServer } from 'node:net';
 import { createServer as httpServer } from 'node:http';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { scryptSync, createHash } from 'node:crypto';
 
-async function start(t, { brokenAdmin = false, adminRecord, delayTts = false } = {}) {
+async function start(t, { brokenAdmin = false, adminRecord, delayTts = false, speech = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'loxevo-http-'));
   const probe = createServer(); await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve)); const port = probe.address().port; await new Promise((resolve) => probe.close(resolve));
   const configPath = join(dir, 'config.json');
@@ -16,12 +16,12 @@ async function start(t, { brokenAdmin = false, adminRecord, delayTts = false } =
   await writeFile(configPath, JSON.stringify(config));
   if (brokenAdmin) await writeFile(join(dir, 'admin-token.json'), '{broken');
   if (adminRecord) await writeFile(join(dir, 'admin-token.json'), JSON.stringify(adminRecord));
-  const child = spawn(process.execPath, ['test-support/http-server.mjs'], { env: { ...process.env, CONFIG_PATH: configPath, PORT: String(port), LOXEVO_ADMIN_TOKEN: '', LOXEVO_ADMIN_TOKEN_FILE: join(dir, 'admin-token.json'), TEST_DELAY_TTS: String(delayTts) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['test-support/http-server.mjs'], { env: { ...process.env, CONFIG_PATH: configPath, PORT: String(port), LOXEVO_ADMIN_TOKEN: '', LOXEVO_ADMIN_TOKEN_FILE: join(dir, 'admin-token.json'), TEST_DELAY_TTS: String(delayTts), TEST_SPEECH: String(speech) }, stdio: speech ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'] });
   let output = ''; child.stdout.on('data', (data) => { output += data; }); child.stderr.on('data', (data) => { output += data; });
   const done = new Promise((resolve) => child.once('exit', resolve));
   t.after(async () => { child.kill(); await done; await rm(dir, { recursive: true, force: true }); });
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 100; i++) { try { if ((await fetch(`${url}/health`)).ok) return { url, configPath, config, output: () => output }; } catch {} await new Promise((resolve) => setTimeout(resolve, 50)); }
+  for (let i = 0; i < 100; i++) { try { if ((await fetch(`${url}/health`)).ok) return { url, configPath, config, output: () => output, releaseSpeech: () => child.send('release') }; } catch {} await new Promise((resolve) => setTimeout(resolve, 50)); }
   throw new Error(`Server did not start: ${output}`);
 }
 
@@ -46,6 +46,46 @@ test('real HTTP diagnostics, validation, failures and private backup routing wit
   const restored = await fetch(`${url}/api/backup/restore`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...backup, cookie: { content: '{"localCookie":"session=fixture"}' } }) });
   assert.equal(restored.status, 200); assert.equal((await restored.json()).cookieRestored, true);
   assert.equal(JSON.parse(await readFile(config.tts.cookieFile, 'utf8')).localCookie, 'session=fixture');
+});
+
+test('two browser revisions cannot overwrite one another, including restore and mode changes', async (t) => {
+  const { url, config } = await start(t);
+  const original = (await fetch(url + '/api/config')).headers.get('etag'); assert.ok(original);
+  const headers = { 'if-match': original };
+  const put = (name) => fetch(url + '/api/config', { method: 'PUT', headers, body: JSON.stringify({ ...config, server: { ...config.server, name } }) });
+  const responses = await Promise.all([put('Browser A'), put('Browser B')]);
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 412]);
+  const current = await fetch(url + '/api/config');
+  assert.notEqual(current.headers.get('etag'), original);
+  const winner = (await current.json()).server.name;
+  assert.equal((await fetch(url + '/api/backup/restore', { method: 'POST', headers, body: JSON.stringify({ config }) })).status, 412);
+  assert.equal((await fetch(url + '/api/dry-run', { method: 'PUT', headers, body: '{"enabled":false}' })).status, 412);
+  assert.equal((await (await fetch(url + '/api/config')).json()).server.name, winner);
+  config.server.port = 8181;
+  const response = await fetch(url + '/api/config', { method: 'PUT', body: JSON.stringify(config) });
+  assert.equal((await response.json()).config.server.port, 8181);
+  const preflight = await (await fetch(url + '/api/preflight')).text();
+  assert.ok(preflight.includes(`Aktiver Port: ${new URL(url).port}. Konfiguriert: 8181.`));
+});
+
+test('restore HTTP write failure keeps active config, identity mapping, revision and optional cookie unchanged', async (t) => {
+  const { url, config, configPath } = await start(t);
+  const revision = (await fetch(url + '/api/config')).headers.get('etag');
+  const idsPath = join(dirname(configPath), 'alexa-device-ids.json');
+  const before = await readFile(configPath, 'utf8'), ids = await readFile(idsPath, 'utf8');
+  await writeFile(config.tts.cookieFile, '{"localCookie":"original=test"}');
+  const next = structuredClone(config);
+  next.tts.cookieFile = join(dirname(configPath), 'not-created', 'Node.txt');
+  const result = await fetch(url + '/api/backup/restore', { method: 'POST', body: JSON.stringify({
+    config: next, alexaDeviceIds: { version: 1, ids: { additional: '12345' } }, cookie: { content: '{"localCookie":"restored=test"}' }
+  }) });
+  assert.equal(result.status, 400);
+  const current = await fetch(url + '/api/config');
+  assert.equal(current.headers.get('etag'), revision);
+  assert.equal((await current.json()).tts.cookieFile, config.tts.cookieFile);
+  assert.equal(await readFile(configPath, 'utf8'), before);
+  assert.equal(await readFile(idsPath, 'utf8'), ids);
+  assert.equal(await readFile(config.tts.cookieFile, 'utf8'), '{"localCookie":"original=test"}');
 });
 
 test('unreadable admin state remains protected instead of silently disabling protection', async (t) => {
@@ -74,6 +114,108 @@ test('existing version-1 admin passwords remain valid without weakening protecte
   const response = await fetch(`${url}/api/diagnostics/export`, { headers: { 'x-loxevo-admin-token': token } });
   assert.equal(response.status, 200);
   const text = await response.text(); assert.ok(!text.includes(token)); assert.ok(!text.includes(adminRecord.key));
+});
+
+test('all lights off: every target switches, one OK starts immediately and speech never blocks switching', async (t) => {
+  const count = 12;
+  const paths = [];
+  let slowResponse;
+  let html = false;
+  const server = httpServer((req, res) => {
+    paths.push(req.url);
+    if (html) res.end('<html>Login</html>');
+    else if (!slowResponse && req.url.includes('/00000000-')) slowResponse = res;
+    else res.end('{"LL":{"Code":"200"}}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const { url, config, output, releaseSpeech } = await start(t, { speech: true });
+  config.tts = { ...config.tts, enabled: true, defaultDevices: ['Echo', 'Echo'], commandConfirmationMode: 'configured' };
+  Object.assign(config.loxone, { dryRun: false, baseUrl: `http://127.0.0.1:${server.address().port}` });
+  for (let i = 0; i < count; i++) config.commands['light_' + i] = {
+    label: 'Licht ' + i, enabled: true, confirmation: { enabled: true, text: 'OK' },
+    loxone: { type: 'direct', uuid: String(i).padStart(8, '0') + '-bbbb-cccc-dddddddddddddddd', value: 'on', offValue: 'off' }
+  };
+  async function save() {
+    const response = await fetch(url + '/api/config', { method: 'PUT', body: JSON.stringify(config) });
+    assert.equal(response.status, 200, await response.text());
+  }
+  async function until(check) {
+    for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 30)); }
+    assert.fail('Timed out waiting for local test event: ' + output());
+  }
+  await save();
+  const lights = await (await fetch(url + '/api/loxevo/lights')).json();
+  const ids = Object.keys(lights);
+  assert.equal(ids.length, count);
+  const events = async () => (await fetch(url + '/api/events')).json();
+  const put = (id, on) => fetch(url + '/api/loxevo/lights/' + id + '/state', { method: 'PUT', body: JSON.stringify({ on }) });
+  assert.deepEqual(await (await fetch(url + '/api/loxevo/lights/' + ids[0])).json(), lights[ids[0]]);
+  await Promise.all(ids.map(async (id) => assert.equal((await put(id, false)).status, 200)));
+  await until(() => slowResponse && paths.length === count && output().includes('TEST_SPEAK ["OK",["Echo"]]'));
+  slowResponse.end('{"LL":{"Code":"200"}}');
+  await until(async () => (await events()).filter((e) => e.type === 'alexa-command' && e.status === 'sent').length === count);
+  assert.equal(new Set(paths).size, count); assert.ok(paths.every((p) => p.endsWith('/off')));
+  assert.equal((output().match(/TEST_SPEAK/g) || []).length, 1);
+  assert.ok(!(await events()).some((e) => e.type === 'alexa-confirmation'));
+  releaseSpeech();
+  await until(async () => (await events()).some((e) => e.type === 'alexa-confirmation' && e.durationMs >= 0));
+  const commandEvents = (await events()).filter((e) => e.type === 'alexa-command' && e.status === 'sent');
+  assert.ok(commandEvents.every((e) => e.durationMs >= 0 && e.queueMs >= 0));
+  const spoken = (await events()).find((e) => e.type === 'alexa-confirmation');
+  assert.ok(commandEvents.some((e) => e.requestId === spoken.requestId && e.receivedAt && e.confirmation.includes('angefordert')));
+  assert.equal(commandEvents.filter((e) => e.confirmation.includes('zusammengefasst')).length, count - 1);
+  delete config.tts.commandConfirmationMode;
+  await save(); await put(ids[0], true);
+  await until(async () => (await events()).some((e) => e.confirmation?.includes('Alexa überlassen')));
+  assert.equal((output().match(/TEST_SPEAK/g) || []).length, 1);
+  config.tts.commandConfirmationMode = 'configured'; html = true;
+  await save(); await put(ids[0], false);
+  await until(async () => (await events()).some((e) => e.status === 'unconfirmed' && e.requestId && e.confirmation.includes('nicht bestätigt')));
+  assert.equal((output().match(/TEST_SPEAK/g) || []).length, 1);
+  config.loxone.dryRun = true;
+  await save(); await put(ids[0], true);
+  await until(async () => (await events()).some((e) => e.type === 'alexa-command' && e.status === 'dry-run'));
+  assert.equal(paths.length, count + 2); assert.equal((output().match(/TEST_SPEAK/g) || []).length, 1);
+  config.loxone.dryRun = false; html = false;
+  delete config.tts.commandConfirmationMode;
+  config.commands.light_1.confirmation = { enabled: true, kind: 'phrase', device: 'Echo Küche', text: 'OK' };
+  const phraseId = ids.find((id) => lights[id].name === 'Licht 1');
+  assert.ok(phraseId);
+  await save(); await put(phraseId, true);
+  await until(async () => (await events()).some((e) => e.type === 'alexa-confirmation' && e.text === 'Alexa-Bestätigungsphrase' && e.devices[0] === 'Echo Küche'));
+  assert.ok(output().includes('TEST_PHRASE ["Echo Küche"]'));
+  assert.equal((output().match(/TEST_PHRASE/g) || []).length, 1);
+  assert.equal((output().match(/TEST_SPEAK/g) || []).length, 1);
+});
+
+test('group switching sends no OK to the echo already assigned a phrase', async (t) => {
+  let finishGroup;
+  const server = httpServer((req, res) => {
+    const success = () => res.end('{"LL":{"Code":"200"}}');
+    if (req.url.includes('bbbbbbbb-')) finishGroup = success;
+    else success();
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const { url, config, output, releaseSpeech } = await start(t, { speech: true });
+  Object.assign(config.loxone, { dryRun: false, baseUrl: 'http://127.0.0.1:' + server.address().port });
+  Object.assign(config.tts, { enabled: true, commandConfirmationMode: 'configured' });
+  for (const [key, prefix, device, kind] of [['single', 'aaaaaaaa', 'kitchen', 'phrase'], ['group', 'bbbbbbbb', 'home', 'text']]) {
+    config.commands[key] = {
+      label: key, enabled: true, confirmation: { enabled: true, kind, device, text: 'OK' },
+      loxone: { type: 'direct', uuid: prefix + '-cccc-dddd-eeeeeeeeeeeeeeee', value: 'on', offValue: 'off' }
+    };
+  }
+  assert.equal((await fetch(url + '/api/config', { method: 'PUT', body: JSON.stringify(config) })).status, 200);
+  const lights = await (await fetch(url + '/api/loxevo/lights')).json();
+  assert.equal(Object.keys(lights).length, 2);
+  await Promise.all(Object.keys(lights).map((id) => fetch(url + '/api/loxevo/lights/' + id + '/state', { method: 'PUT', body: '{"on":true}' })));
+  for (let i = 0; i < 100 && !(finishGroup && output().includes('TEST_PHRASE')); i++) await new Promise((r) => setTimeout(r, 30));
+  assert.ok(finishGroup && output().includes('TEST_PHRASE ["kitchen"]'));
+  finishGroup(); releaseSpeech();
+  for (let i = 0; i < 100 && !output().includes('TEST_SPEAK'); i++) await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(output().match(/TEST_(?:PHRASE|SPEAK)[^\r\n]*/g), ['TEST_PHRASE ["kitchen"]', 'TEST_SPEAK ["OK",["office"]]']);
 });
 
 test('passive soak observer reads cached inventory without sending or reconnecting', async (t) => {

@@ -7,14 +7,14 @@ import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, prepareConfig, saveConfig } from './config.js';
+import { loadConfig, prepareConfig } from './config.js';
 import { AlexaBridgeService, isSsdpPortInUseError } from './alexa-bridge.js';
-import { isCommandType, readCommandTarget, resolveCommandKey } from './command-utils.js';
+import { claimConfirmationTargets, planCommandConfirmation, createConfirmationBursts, isCommandType, readCommandTarget, resolveCommandKey } from './command-utils.js';
 import { loadLoxoneCatalog } from './loxone-catalog.js';
 import { DiscoveryControl } from './discovery-control.js';
 import { LoxoneClient } from './loxone.js';
-import { TtsService, parseAlexaCookieFile } from './tts.js';
-import { inspectFilePermissions, writePrivateFile, flushPrivateWrites } from './file-security.js';
+import { TtsService, parseAlexaCookieFile, firstDeviceList as firstNonEmpty } from './tts.js';
+import { inspectFilePermissions, replacePrivateFiles, writePrivateFile, flushPrivateWrites } from './file-security.js';
 import { redactUrl, redactDiagnosticText, sanitizeDiagnosticValue } from './diagnostics.js';
 import { DeviceIdRegistry } from './device-ids.js';
 import { appendEvent, MAX_EVENTS, MAX_DIAGNOSTIC_EVENTS } from './event-buffer.js';
@@ -29,6 +29,8 @@ const adminAttempts = new Map();
 let dependencyUpdate = null;
 
 let config = await loadConfig();
+let configRevision = `"${randomUUID()}"`;
+const listenPort = Number(process.env.PORT || config.server.port);
 const deviceIds = new DeviceIdRegistry(join(dirname(resolve(process.env.CONFIG_PATH || './config.json')), 'alexa-device-ids.json'));
 await deviceIds.load(config.commands).catch((error) => { console.warn(error.message); });
 let loxone = new LoxoneClient(config);
@@ -59,8 +61,9 @@ const LOXONE_TTS_RESERVED_PATHS = new Set([
 
 const server = http.createServer((req, res) => handleRequest(req, res, { bridgeOnly: false }));
 
-server.listen(config.server.port, '0.0.0.0', () => {
-  console.log(`${config.server.name} lauscht auf Port ${config.server.port}`);
+server.listen(listenPort, '0.0.0.0', () => {
+  console.log(`${config.server.name} lauscht auf Port ${listenPort}`);
+  if (process.env.LOXEVO_HEALTH_PORT_FILE) writeFile(process.env.LOXEVO_HEALTH_PORT_FILE, String(listenPort), { mode: 0o600 }).catch(() => console.warn('Healthcheck-Port konnte nicht hinterlegt werden.'));
 });
 const startupServices = (async () => {
   await initAlexaBridge();
@@ -92,22 +95,47 @@ function updateConfiguration(operation) {
   return next;
 }
 
-async function applyConfiguration(input, { reloadTts = false } = {}) {
+function updateFromRequest(req, res, operation) {
+  return updateConfiguration(async () => {
+    if (req.headers['if-match'] && req.headers['if-match'] !== configRevision) {
+      return sendJson(res, { error: 'Die Konfiguration wurde inzwischen geändert. Deine Eingaben bleiben erhalten. Vor dem erneuten Speichern mit dem aktuellen Stand vergleichen.' }, 412);
+    }
+    const result = await operation();
+    res.setHeader('etag', configRevision);
+    return sendJson(res, result);
+  });
+}
+
+async function applyConfiguration(input, { importedIds, cookie } = {}) {
   const next = prepareConfig(input);
   const client = new LoxoneClient(next);
   const discovery = new DiscoveryControl(next);
-  await deviceIds.sync(next.commands);
+  const ids = deviceIds.plan(next.commands, importedIds);
   const previous = config;
   await startupServices;
   await alexaBridge.drainCommands();
-  const saved = await saveConfig(next);
-  config = saved;
+  const entries = [];
+  if (JSON.stringify(ids) !== JSON.stringify(deviceIds.ids)) entries.push({ path: deviceIds.path, data: JSON.stringify({ version: 1, ids }, null, 2) + '\n', label: 'Alexa-ID-Datei' });
+  if (cookie) entries.push(cookie);
+  entries.push({ path: getConfigPath(), data: JSON.stringify(next, null, 2) + '\n', label: 'Konfigurationsdatei' });
+  if (cookie) await tts.dispose();
+  try { await replacePrivateFiles(entries); }
+  catch (error) {
+    if (cookie) {
+      tts = createTtsService();
+      await initTts().catch(() => addEvent({ type: 'tts-status', status: 'error', text: 'TTS nach fehlgeschlagenem Import nicht bereit.' }));
+    }
+    throw error;
+  }
+  deviceIds.ids = ids;
+  config = next;
+  configRevision = `"${randomUUID()}"`;
   loxone = client;
   discoveryControl = discovery;
-  if (reloadTts || tts.disposed || tts.requiresRestart(config)) {
+  if (tts.disposed || tts.requiresRestart(config)) {
     await tts.dispose();
     tts = createTtsService();
-    await initTts();
+    await initTts().catch(() => addEvent({ type: 'tts-status', status: 'error', text: 'Konfiguration gespeichert; TTS konnte nicht initialisiert werden.' }));
   } else {
     tts.configure(config);
   }
@@ -118,7 +146,7 @@ async function applyConfiguration(input, { reloadTts = false } = {}) {
     alexaBridge.config = config;
   }
   addEvent({ type: 'config', status: 'updated', text: 'Konfiguration gespeichert.' });
-  return { ok: true, config, restartRequired: Number(config.server.port) !== Number(server.address()?.port) };
+  return { ok: true, config, restartRequired: Number(process.env.PORT || config.server.port) !== listenPort };
 }
 
 async function handleRequest(req, res, { bridgeOnly = false } = {}) {
@@ -198,7 +226,7 @@ async function handleRequest(req, res, { bridgeOnly = false } = {}) {
     const text = redactDiagnosticText(error.message || 'Anfrage fehlgeschlagen.');
     const resource = String(req.url || '').split(/[/?]/)[1];
     const type = error.delivery || resource === 'tts' ? 'tts-request' : ['command', 'light'].includes(resource) ? 'loxone-request' : 'system';
-    addEvent({ type, status: error.delivery?.status || 'error', text, requestId, durationMs: Date.now() - requestStartedAt });
+    addEvent({ type, status: error.delivery?.status || (error.code === 'LOXONE_UNCONFIRMED' ? 'unconfirmed' : 'error'), text, requestId, durationMs: Date.now() - requestStartedAt });
     console.warn(`Anfrage fehlgeschlagen (${requestId}): ${text}`);
     if (!res.headersSent) sendJson(res, { ok: false, error: text, requestId, delivery: sanitizeDiagnosticValue(error.delivery) }, 500);
   }
@@ -214,6 +242,8 @@ async function handleApi(req, res, pathParts, readRequestBody, url) {
   }
 
   if (req.method === 'GET' && pathParts[1] === 'config') {
+    res.setHeader('etag', configRevision);
+    res.setHeader('cache-control', 'no-store');
     return sendJson(res, config);
   }
 
@@ -308,7 +338,7 @@ async function handleApi(req, res, pathParts, readRequestBody, url) {
   if (req.method === 'POST' && pathParts[1] === 'backup' && pathParts[2] === 'restore') {
     try {
       const payload = parseJson(await readRequestBody());
-      return await updateConfiguration(() => restoreBackup(res, payload));
+      return await updateFromRequest(req, res, () => restoreBackup(payload));
     } catch (error) {
       return sendJson(res, { ok: false, error: error.message }, 400);
     }
@@ -327,14 +357,15 @@ async function handleApi(req, res, pathParts, readRequestBody, url) {
 
   if (req.method === 'PUT' && pathParts[1] === 'dry-run') {
     const payload = parseJson(await readRequestBody());
-    await updateConfiguration(() => applyConfiguration({ ...config, loxone: { ...config.loxone, dryRun: payload.enabled !== false } }));
-    addEvent({ type: 'config', status: 'updated', text: `dryRun=${config.loxone.dryRun}` });
-    return sendJson(res, { ok: true, dryRun: config.loxone.dryRun });
+    return await updateFromRequest(req, res, async () => {
+      await applyConfiguration({ ...config, loxone: { ...config.loxone, dryRun: payload.enabled !== false } });
+      return { ok: true, dryRun: config.loxone.dryRun };
+    });
   }
 
   if (req.method === 'PUT' && pathParts[1] === 'config') {
     const nextConfig = parseJson(await readRequestBody());
-    return sendJson(res, await updateConfiguration(() => applyConfiguration(nextConfig)));
+    return await updateFromRequest(req, res, () => applyConfiguration(nextConfig));
   }
 
   if (req.method === 'POST' && pathParts[1] === 'light') {
@@ -564,32 +595,15 @@ async function exportBackup(res, includeCookie) {
   return sendJsonDownload(res, backup, fileName);
 }
 
-async function restoreBackup(res, backupPayload) {
+async function restoreBackup(backupPayload) {
   const nextConfig = prepareConfig(readBackupConfig(backupPayload));
   const cookieTargetPath = resolveBackupCookieTarget(backupPayload, nextConfig);
   if (cookieTargetPath && !parseAlexaCookieFile(backupPayload.cookie.content).cookie) throw new Error('Backup enthält keine brauchbaren Cookie-Daten.');
-  await deviceIds.import(backupPayload.alexaDeviceIds);
+  if (cookieTargetPath && [getConfigPath(), deviceIds.path, getBackupStatePath(), getAdminTokenPath()].some((p) => resolve(p) === cookieTargetPath)) throw new Error('Cookie-Ziel kollidiert mit einer Systemdatei.');
+  deviceIds.plan(nextConfig.commands, backupPayload.alexaDeviceIds);
   const currentBackupPath = await writeCurrentConfigBackup();
-  await startupServices;
-  let previousCookie;
-  if (cookieTargetPath) {
-    await tts.dispose();
-  }
-  let cookieRestored = false;
-  try {
-    if (cookieTargetPath) previousCookie = await readFile(cookieTargetPath, 'utf8').catch((error) => { if (error.code !== 'ENOENT') throw error; return null; });
-    cookieRestored = await restoreCookieFromBackup(backupPayload, cookieTargetPath);
-    await applyConfiguration(nextConfig, { reloadTts: cookieRestored });
-  } catch (error) {
-    if (cookieTargetPath) {
-      if (previousCookie === null) await rm(cookieTargetPath, { force: true });
-      else if (previousCookie !== undefined) await writePrivateFile(cookieTargetPath, previousCookie, 'Alexa-Cookie-Datei');
-      await tts.dispose();
-      tts = createTtsService();
-      await initTts();
-    }
-    throw error;
-  }
+  const cookieRestored = Boolean(cookieTargetPath);
+  await applyConfiguration(nextConfig, { importedIds: backupPayload.alexaDeviceIds, cookie: cookieTargetPath && { path: cookieTargetPath, data: backupPayload.cookie.content, label: 'Alexa-Cookie-Datei' } });
 
   addEvent({
     type: 'backup',
@@ -598,7 +612,7 @@ async function restoreBackup(res, backupPayload) {
     backupPath: currentBackupPath
   });
 
-  return sendJson(res, { ok: true, config, backupPath: currentBackupPath, cookieRestored });
+  return { ok: true, config, backupPath: currentBackupPath, cookieRestored };
 }
 
 async function exportDiagnostics(res) {
@@ -740,6 +754,9 @@ function sanitizeEventForDiagnostics(event) {
     severity: event.severity,
     requestId: event.requestId,
     durationMs: event.durationMs,
+    queueMs: event.queueMs,
+    receivedAt: event.receivedAt,
+    confirmation: event.confirmation,
     key: event.key,
     label: event.label,
     category: event.category,
@@ -799,7 +816,7 @@ function looksLikeLoxEvoConfig(value) {
 
 async function writeCurrentConfigBackup() {
   const configPath = getConfigPath();
-  const backupPath = join(dirname(configPath), `config.backup-${timestampForFile(new Date().toISOString())}.json`);
+  const backupPath = join(dirname(configPath), `config.backup-${timestampForFile(new Date().toISOString())}-${randomUUID().slice(0, 8)}.json`);
   await writePrivateFile(backupPath, `${JSON.stringify(config, null, 2)}\n`, 'Konfigurations-Backup');
   return backupPath;
 }
@@ -815,15 +832,6 @@ function resolveBackupCookieTarget(payload, nextConfig) {
   }
 
   return targetPath;
-}
-
-async function restoreCookieFromBackup(payload, targetPath) {
-  if (!targetPath) {
-    return false;
-  }
-
-  await writePrivateFile(targetPath, payload.cookie.content, 'Alexa-Cookie-Datei');
-  return true;
 }
 
 function resolveCookiePath(value) {
@@ -875,9 +883,16 @@ async function runConfiguredCommand(res, commandKey) {
 
 async function executeConfiguredCommand(commandKey, source, options = {}) {
   const client = options.client || loxone;
-  const result = options.offTarget
-    ? await client.runCommandOff(commandKey)
-    : await client.runCommand(commandKey);
+  const started = performance.now();
+  let result;
+  const trace = options.requestId ? { requestId: options.requestId, receivedAt: new Date(performance.timeOrigin + options.receivedAt).toISOString(), queueMs: Math.round(started - options.receivedAt) } : {};
+  try {
+    result = options.offTarget ? await client.runCommandOff(commandKey) : await client.runCommand(commandKey);
+  } catch (error) {
+    if (options.requestId) error.trace = { ...trace, durationMs: Math.round(performance.now() - started), confirmation: 'Kein LoxEvo-TTS: Schalten nicht bestätigt.' };
+    throw error;
+  }
+  const durationMs = Math.round(performance.now() - started);
   addEvent({
     type: source,
     status: result.dryRun ? 'dry-run' : 'sent',
@@ -888,6 +903,8 @@ async function executeConfiguredCommand(commandKey, source, options = {}) {
     function: result.functionName,
     action: result.action,
     commandType: result.type,
+    ...trace, durationMs,
+    confirmation: options.afterSuccess?.(result),
     url: result.url
   });
   return result;
@@ -1116,7 +1133,7 @@ async function getPreflightStatus() {
     {
       title: 'LoxEvo',
       checks: [
-        preflightCheck('ok', 'Web-UI und API', `Läuft auf Port ${config.server?.port || 8080}.`),
+        preflightCheck('ok', 'Web-UI und API', `Aktiver Port: ${listenPort}. Konfiguriert: ${config.server.port}.${process.env.PORT ? ' Die Umgebungsvariable PORT hat Vorrang.' : listenPort !== config.server.port ? ' Änderung wird beim Neustart aktiv.' : ''}`),
         preflightCheck('info', 'Version', describeVersion(packageVersion, buildCommit)),
         preflightCheck('info', 'Laufzeit', `Gestartet: ${formatDateTimeForDetail(startedAt.toISOString())}. Laufzeit: ${formatDuration(process.uptime())}. Node.js ${process.version}.`),
         preflightCheck(configReadError ? 'error' : 'ok', 'Konfiguration lesbar', configReadError || `Datei: ${configPath}`),
@@ -1221,7 +1238,7 @@ async function getPackageVersion() {
 }
 
 async function getBuildCommit() {
-  const envCommit = process.env.LOXEVO_COMMIT || process.env.GIT_COMMIT || process.env.SOURCE_COMMIT;
+  const envCommit = process.env.LOXEVO_COMMIT || process.env.GIT_COMMIT || process.env.SOURCE_COMMIT || (process.env.LOXEVO_BUILD_REVISION !== 'unknown' && process.env.LOXEVO_BUILD_REVISION);
   if (envCommit) return shortCommit(envCommit);
 
   try {
@@ -1542,7 +1559,7 @@ function describeBridgeInfo(status) {
     `Name: ${config.alexaBridge?.name || config.server?.name || 'LoxEvo'}`,
     `Bridge-ID: ${status.bridgeId || 'nicht gesetzt'}`,
     `Beschreibung: ${status.descriptionUrl || 'nicht bereit'}`,
-    `Web-UI/API: ${config.server?.port || 8080}`,
+    `Web-UI/API: ${listenPort}`,
     `Alexa/Hue: ${status.port || config.alexaBridge?.advertisePort || 80}`
   ];
   return `${pieces.join(' · ')}.`;
@@ -1637,7 +1654,7 @@ function ttsSpeakDevicesDetail(status) {
 
 function bridgeHttpLevel(status) {
   if (status.bridgeHttp?.error) return 'error';
-  if (status.bridgeHttp?.ready || Number(status.port) === Number(config.server?.port)) return 'ok';
+  if (status.bridgeHttp?.ready || Number(status.port) === listenPort) return 'ok';
   return 'warning';
 }
 
@@ -1651,7 +1668,7 @@ function bridgeHttpDetail(status) {
   if (status.bridgeHttp?.ready) {
     return `Alexa/Hue-HTTP läuft auf Port ${status.bridgeHttp.port}.`;
   }
-  if (Number(status.port) === Number(config.server?.port)) {
+  if (Number(status.port) === listenPort) {
     return `Alexa/Hue nutzt denselben Port wie die Web-UI/API (${status.port}).`;
   }
   return 'Alexa/Hue-HTTP ist noch nicht bereit.';
@@ -1688,13 +1705,14 @@ function discoveryHelperLevel(status) {
 function discoveryHelperDetail(status) {
   const helper = status?.helper || {};
   const bridge = status?.alexaBridge || {};
+  const revision = helper.revision ? ` Helper-Stand: ${helper.revision}.` : '';
   if (bridge.ready) {
-    return 'Gerätesuche ist aktuell aktiv.';
+    return 'Gerätesuche ist aktuell aktiv.' + revision;
   }
   if (helper.available) {
-    return helper.portOwner
+    return (helper.portOwner
       ? `Host-Helper ist erreichbar. UDP 1900: ${helper.portOwner}.`
-      : 'Host-Helper ist erreichbar und kann die Gerätesuche starten.';
+      : 'Host-Helper ist erreichbar und kann die Gerätesuche starten.') + revision;
   }
   return helper.error || 'Host-Helper ist nicht installiert oder nicht erreichbar. Das ist nur für neue Alexa-Gerätesuche bei belegtem UDP 1900 nötig.';
 }
@@ -1929,6 +1947,7 @@ function ttsDetail(status) {
   if (status.error) {
     return status.error;
   }
+  if (!status.ready) return 'Alexa TTS ist noch nicht bereit.';
   if (!ttsDevicesConfigured(status)) {
     return 'Mindestens ein Alexa-Gerät für TTS eintragen.';
   }
@@ -1963,7 +1982,7 @@ function isCommandConfigured(command) {
 }
 
 function isConfiguredValue(value) {
-  const raw = String(value || '').trim();
+  const raw = String(value ?? '').trim();
   return raw && !raw.includes('replace-with');
 }
 
@@ -2009,13 +2028,16 @@ async function handleAlexa2LoxCompat(req, res, url) {
 }
 
 function createAlexaBridge() {
+  const captureBurst = createConfirmationBursts();
   return new AlexaBridgeService(config, {
     getCommands: () => config.commands || {},
     getDeviceId: (key) => deviceIds.get(key),
+    getDeviceKey: (id) => deviceIds.getKey(id),
     getDeviceIdError: () => deviceIds.error,
     executeCommand: executeAlexaBridgeCommand,
-    captureCommand: (key, options) => {
-      const context = { ...options, client: loxone, configSnapshot: config };
+    captureCommand: (key, options, on) => {
+      const receivedAt = performance.now();
+      const context = { ...options, client: loxone, configSnapshot: config, receivedAt, requestId: randomUUID(), burst: captureBurst(on, receivedAt) };
       return () => executeAlexaBridgeCommand(key, context);
     },
     addEvent
@@ -2027,50 +2049,38 @@ function createTtsService() {
 }
 
 async function executeAlexaBridgeCommand(commandKey, options = {}) {
-  const result = await executeConfiguredCommand(commandKey, 'alexa-command', options);
-  triggerAlexaCommandConfirmation(result.key || commandKey, options.configSnapshot || config);
-  return result;
+  return executeConfiguredCommand(commandKey, 'alexa-command', { ...options, afterSuccess: (result) =>
+    triggerAlexaCommandConfirmation(result.key || commandKey, options.configSnapshot || config, result.dryRun, options.burst, options.requestId) });
 }
 
-function triggerAlexaCommandConfirmation(commandKey, sourceConfig = config) {
+function triggerAlexaCommandConfirmation(commandKey, sourceConfig, dryRun, burst, requestId) {
   const command = sourceConfig.commands?.[resolveCommandKey(sourceConfig.commands, commandKey)];
-  const confirmation = command?.confirmation;
-  if (!confirmation?.enabled) return;
+  const plan = planCommandConfirmation(command, sourceConfig.tts?.commandConfirmationMode, dryRun);
+  if (!plan) return dryRun ? 'Kein LoxEvo-TTS: Dry-Run.' : 'Kein LoxEvo-TTS: Rückmeldung Alexa überlassen.';
 
-  const text = normalizeTtsText(confirmation.text || 'OK');
-  if (!text) return;
+  if (!config.tts?.enabled || !tts.ready) return 'Kein LoxEvo-TTS: TTS nicht bereit.';
 
-  const status = tts.getStatus();
-  if (!config.tts?.enabled || !status.ready) {
-    addEvent({
-      type: 'alexa-confirmation',
-      status: 'ignored',
-      key: normalizeKey(commandKey),
-      text,
-      error: status.error || 'TTS ist nicht bereit.'
-    });
-    return;
+  let targetDevices = plan.device ? [plan.device] : defaultTtsSpeakDevices();
+  if (!targetDevices.length) return 'Kein LoxEvo-TTS: keine Zielgeräte.';
+
+  if (burst && plan.generic) {
+    // A group and its members can be named by different lights in the same Hue burst.
+    const preview = tts.previewTargets('speak', targetDevices);
+    const ids = preview.native && preview.resolved ? preview.effective.map(({ serial }) => serial) : targetDevices;
+    targetDevices = claimConfirmationTargets(burst, ids);
+    if (!targetDevices.length) return 'Kein weiteres LoxEvo-TTS: Bestätigung zusammengefasst.';
   }
-
-  const targetDevices = defaultTtsSpeakDevices();
-  if (!targetDevices.length) {
-    addEvent({
-      type: 'alexa-confirmation',
-      status: 'ignored',
-      key: normalizeKey(commandKey),
-      text,
-      error: 'Keine TTS-Geraete konfiguriert.'
-    });
-    return;
-  }
-
-  tts.speak(text, targetDevices)
+  const started = performance.now();
+  const text = plan.kind === 'phrase' ? 'Alexa-Bestätigungsphrase' : normalizeTtsText(plan.text);
+  const delivery = plan.kind === 'phrase' ? tts.speakConfirmationPhrase(targetDevices) : tts.speak(text, targetDevices);
+  delivery
     .then(() => {
-      addEvent({ type: 'alexa-confirmation', status: 'sent', key: normalizeKey(commandKey), text, devices: targetDevices });
+      addEvent({ type: 'alexa-confirmation', requestId, status: 'sent', key: normalizeKey(commandKey), text, devices: targetDevices, durationMs: Math.round(performance.now() - started) });
     })
     .catch((error) => {
-      addEvent({ type: 'alexa-confirmation', status: 'error', key: normalizeKey(commandKey), text, error: error.message });
+      addEvent({ type: 'alexa-confirmation', requestId, status: error.delivery?.status || 'error', key: normalizeKey(commandKey), text, devices: targetDevices, error: error.message, durationMs: Math.round(performance.now() - started) });
     });
+  return 'LoxEvo-TTS angefordert.';
 }
 
 async function initAlexaBridge() {
@@ -2146,7 +2156,7 @@ async function restartBridgeHttpServer() {
   const bridgeStatus = alexaBridge.getStatus();
   const port = Number(bridgeStatus.port);
   bridgeHttpStatus = {
-    enabled: bridgeStatus.enabled && port !== Number(config.server.port),
+    enabled: bridgeStatus.enabled && port !== listenPort,
     ready: false,
     error: null,
     port
@@ -2319,10 +2329,6 @@ function firstText(...values) {
     if (text !== '') return text;
   }
   return '';
-}
-
-function firstNonEmpty(...lists) {
-  return lists.find((list) => Array.isArray(list) && list.length > 0) || [];
 }
 
 function defaultTtsSpeakDevices() {

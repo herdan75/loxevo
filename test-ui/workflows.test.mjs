@@ -67,6 +67,60 @@ test('UI regression workflows and responsive layouts', async (t) => {
     persisted = fixture(); await page.goto('http://loxevo-test.invalid/');
     await page.waitForFunction(() => savedConfigSnapshot !== null);
   };
+  await t.test('global speech preference survives reload without rewriting per-command confirmations', async () => {
+    await reset();
+    assert.equal(await page.locator('#ttsCommandConfirmationMode').inputValue(), 'custom');
+    assert.equal(await page.evaluate(() => collectConfigFromForms().tts.commandConfirmationMode), undefined);
+    await page.evaluate(async () => {
+      ttsCommandConfirmationMode.value = 'alexa';
+      ttsCommandConfirmationMode.dispatchEvent(new Event('change', { bubbles: true }));
+      await saveConfig(saveBtn);
+    });
+    assert.deepEqual(persisted.commands.test_0.confirmation, fixture().commands.test_0.confirmation);
+    await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
+    assert.equal(await page.locator('#ttsCommandConfirmationMode').inputValue(), 'alexa');
+  });
+  await t.test('phrase and text are exclusive; a saved OK survives switching and reload', async () => {
+    await reset();
+    const original = fixture().commands.test_0.confirmation;
+    await page.evaluate(async () => {
+      ttsDevices = [{ serial: 'K', name: 'Echo Küche' }];
+      const card = document.querySelector('[data-command-original="test_0"]');
+      const kind = card.querySelector('.command-confirmation-kind');
+      kind.value = 'phrase'; kind.dispatchEvent(new Event('change', { bubbles: true }));
+      const device = card.querySelector('.command-confirmation-device');
+      device.dispatchEvent(new Event('focus')); device.value = 'K'; device.dispatchEvent(new Event('change', { bubbles: true }));
+      await saveConfig(saveBtn);
+    });
+    assert.deepEqual(persisted.commands.test_0.confirmation, { ...original, kind: 'phrase', device: 'K' });
+    await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
+    const fields = await page.evaluate(async () => {
+      const card = document.querySelector('[data-command-original="test_0"]');
+      const kind = card.querySelector('.command-confirmation-kind'), text = card.querySelector('.command-confirmation-text');
+      const device = card.querySelector('.command-confirmation-device');
+      const state = [kind.value, text.hidden, device.value];
+      kind.value = 'text'; kind.dispatchEvent(new Event('change', { bubbles: true }));
+      state.push(text.hidden, text.value); device.value = ''; device.dispatchEvent(new Event('change', { bubbles: true }));
+      await saveConfig(saveBtn);
+      return state;
+    });
+    assert.deepEqual(fields, ['phrase', true, 'K', false, 'OK']);
+    assert.deepEqual(persisted.commands.test_0.confirmation, original);
+  });
+  await t.test('trace button selects only the switch and TTS result with the same ID', async () => {
+    await reset();
+    const details = await page.evaluate(() => {
+      allEvents = [
+        { type: 'alexa-confirmation', status: 'sent', requestId: 'trace-first', text: 'Küche aus', durationMs: 20 },
+        { type: 'alexa-command', status: 'sent', requestId: 'trace-other', key: 'Büro', durationMs: 2 },
+        { type: 'alexa-command', status: 'sent', requestId: 'trace-first', key: 'Küche', durationMs: 3, queueMs: 1, confirmation: 'LoxEvo-TTS angefordert.' }
+      ].map((e) => ({ ...e, at: new Date().toISOString() }));
+      renderEvents(allEvents);
+      eventsEl.querySelector('.event-meta button').click();
+      return Array.from(eventsEl.querySelectorAll('.event-detail'), (e) => e.textContent);
+    });
+    assert.equal(details.length, 2); assert.ok(details[0].includes('TTS-Anfrage')); assert.ok(details[1].includes('Küche'));
+  });
   await t.test('duplicate and empty keys block saving without dropping cards', async () => {
     await reset();
     const result = await page.evaluate(() => {
@@ -76,6 +130,29 @@ test('UI regression workflows and responsive layouts', async (t) => {
       return { errors, count: Object.keys(config.commands).length, cards: roomEditor.querySelectorAll('.room-card').length };
     });
     assert.equal(result.errors.length, 2); assert.equal(result.count, 42); assert.equal(result.cards, 42);
+  });
+  await t.test('stale tab sends its revision, keeps the draft and does not retry the write', async () => {
+    await reset();
+    let attempts = 0;
+    const handler = async (route) => {
+      if (route.request().method() === 'PUT') {
+        attempts++; assert.equal(route.request().headers()['if-match'], '"old-tab"');
+        return route.fulfill({ status: 412, json: { error: 'Die Konfiguration wurde inzwischen geändert.' } });
+      }
+      return route.fulfill({ headers: { etag: '"old-tab"' }, json: persisted });
+    };
+    await page.route('**/api/config', handler);
+    try {
+      await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
+      const state = await page.evaluate(async () => {
+        const input = roomEditor.querySelector('.command-label');
+        input.value = 'Mein ungespeicherter Entwurf';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await saveConfig(saveBtn);
+        return [input.value, saveBtn.classList.contains('action-error'), document.querySelector('#configView').inert];
+      });
+      assert.equal(attempts, 1); assert.deepEqual(state, ['Mein ungespeicherter Entwurf', true, false]);
+    } finally { await page.unroute('**/api/config', handler); }
   });
   await t.test('discard cannot undo the persisted live mode just in the browser', async () => {
     await reset();
@@ -95,11 +172,12 @@ test('UI regression workflows and responsive layouts', async (t) => {
       while (!release) await new Promise((resolve) => setTimeout(resolve, 10));
       const input = roomEditor.querySelector('[data-command-original="test_0"] .command-label');
       input.value = 'AFTER SAVE'; input.dispatchEvent(new Event('input', { bubbles: true }));
+      const savedAlready = saveBtn.classList.contains('action-success');
       release(); await saving; loadTtsStatus = original;
       await new Promise((resolve) => setTimeout(resolve, 300));
-      return { dirty: configDirty, baseline: savedConfigSnapshot.commands.test_0.label, value: input.value, locked: document.querySelector('#configView').inert };
+      return { savedAlready, dirty: configDirty, baseline: savedConfigSnapshot.commands.test_0.label, value: input.value, locked: document.querySelector('#configView').inert };
     });
-    assert.deepEqual(result, { dirty: true, baseline: 'Test 0', value: 'AFTER SAVE', locked: false });
+    assert.deepEqual(result, { savedAlready: true, dirty: true, baseline: 'Test 0', value: 'AFTER SAVE', locked: false });
     assert.equal(persisted.commands.test_0.label, 'Test 0');
   });
   await t.test('pending write locks editing and prevents another save or mode switch', async () => {

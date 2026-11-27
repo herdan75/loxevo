@@ -26,12 +26,14 @@ export class DiscoveryControl {
       const response = await fetch(`${this.baseUrl}${path}`, {
         method,
         headers: this.headers(),
+        redirect: 'error',
         signal: controller.signal
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(payload.error || `Discovery-Helper HTTP ${response.status}`);
       }
+      if (typeof payload?.ready !== 'boolean') throw new Error('Ungültige Statusantwort des Discovery-Helpers.');
       return {
         available: true,
         ...payload,

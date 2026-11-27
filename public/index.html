@@ -295,6 +295,15 @@ sudo sh tools/install-discovery-helper.sh</code></pre>
               <span>TTS aktivieren</span>
             </label>
             <label>
+              Rückmeldung nach Alexa-Befehlen
+              <select id="ttsCommandConfirmationMode">
+                <option value="custom">Gewählte Texte und Phrasen, kein Standard-„OK“</option>
+                <option value="configured">Wie im einzelnen Befehl eingestellt (auch „OK“)</option>
+                <option value="alexa">Nur Alexas eigene Rückmeldung</option>
+              </select>
+              <span class="field-note">Ob Alexa selbst spricht oder einen Ton ausgibt, entscheidet Alexa. Zusätzliche Texte oder Phrasen gehen an das gewählte TTS-Ziel, nicht automatisch an den angesprochenen Echo. Meldungen und Alarme bleiben unverändert.</span>
+            </label>
+            <label>
               Cookie-Datei
               <input id="ttsCookieFile" type="text" placeholder="/config/Node.txt">
             </label>

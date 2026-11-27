@@ -1,4 +1,41 @@
 export const COMMAND_TYPES = ['changeTo', 'direct', 'pulse', 'raw'];
+export const CONFIRMATION_MODES = ['configured', 'custom', 'alexa'];
+const genericConfirmation = /^(?:ok(?:ay)?|o\.\s*k\.)[.!]?$/i;
+
+// Hue sends individual light updates without an Alexa utterance or group ID.
+export function createConfirmationBursts(windowMs = 2000) {
+  const latest = new Map();
+  return (on, at) => {
+    let burst = latest.get(on);
+    if (!burst || at - burst.start >= windowMs) {
+      burst = { start: at, targets: new Set() };
+      latest.set(on, burst);
+    }
+    return burst;
+  };
+}
+
+export function claimConfirmationTargets(burst, devices) {
+  const pending = [];
+  for (const device of devices) {
+    if (burst.targets.has(device)) continue;
+    burst.targets.add(device);
+    pending.push(device);
+  }
+  return pending;
+}
+
+export function planCommandConfirmation(command, mode = 'custom', dryRun = false) {
+  const confirmation = command?.confirmation;
+  if (dryRun || !confirmation?.enabled || mode === 'alexa') return null;
+  if (confirmation.kind !== undefined && !['text', 'phrase'].includes(confirmation.kind)) return null;
+  if (confirmation.device !== undefined && typeof confirmation.device !== 'string') return null;
+  const device = confirmation.device?.trim() || null;
+  if (confirmation.kind === 'phrase') return { kind: 'phrase', generic: true, device };
+  const text = String(confirmation.text || 'OK').trim();
+  const generic = genericConfirmation.test(text);
+  return !text || (mode === 'custom' && generic) ? null : { kind: 'text', text, generic, device };
+}
 export const LOXONE_UUID_PATTERN = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-(?:[0-9a-f]{16}|[0-9a-f]{4}-[0-9a-f]{12}))$/i;
 
 export function normalizeCommandKey(value) {

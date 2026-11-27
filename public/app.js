@@ -59,6 +59,7 @@ const ttsProxyOwnIp = document.querySelector('#ttsProxyOwnIp');
 const ttsProxyPort = document.querySelector('#ttsProxyPort');
 const ttsDefaultVolume = document.querySelector('#ttsDefaultVolume');
 const ttsAlarmVolume = document.querySelector('#ttsAlarmVolume');
+const ttsCommandConfirmationMode = document.querySelector('#ttsCommandConfirmationMode');
 const ttsDefaultVolumeValue = document.querySelector('#ttsDefaultVolumeValue');
 const ttsAlarmVolumeValue = document.querySelector('#ttsAlarmVolumeValue');
 const ttsDefaultDevices = document.querySelector('#ttsDefaultDevices');
@@ -131,6 +132,7 @@ const saveAdminTokenBtn = document.querySelector('#saveAdminTokenBtn');
 const disableAdminTokenBtn = document.querySelector('#disableAdminTokenBtn');
 
 let config = null;
+let configRevision = null;
 let ttsStatus = null;
 let setupStatus = null;
 let dependencyInfo = null;
@@ -301,6 +303,7 @@ async function load() {
     const response = await adminFetch('/api/config');
     await ensureOk(response);
     config = await response.json();
+    configRevision = response.headers.get('etag');
     populateForms();
     updateDryRunUi(Boolean(config.loxone?.dryRun));
     renderCommands();
@@ -375,14 +378,15 @@ async function writeConfigJson(url, body) {
   }
 }
 
-async function saveConfig(button) {
+async function saveConfig(button, fromJson = false) {
   if (configWritePending) return;
   try {
-    const nextConfig = collectConfigFromForms();
+    const nextConfig = fromJson ? JSON.parse(configEditor.value) : collectConfigFromForms();
     const validation = validateConfigBeforeSave(nextConfig);
     if (validation.length) {
       showToast(validation[0], 'error');
-      focusConfigValidation(validation);
+      if (fromJson) setButtonFeedback(button, 'error', 'Prüfen');
+      else focusConfigValidation(validation);
       return;
     }
     if (!confirmConfigSave(nextConfig)) return;
@@ -397,58 +401,25 @@ async function saveConfig(button) {
     syncJsonFromForms();
     captureSavedConfigSnapshot();
     markConfigClean();
-    await loadTtsStatus();
-    await loadTtsDevices();
-    await loadAlexaBridgeStatus();
-    await loadDiscoveryStatus();
-    await loadSetupStatus();
-    await loadPreflightStatus();
-    renderIntegrations();
-    renderDashboard();
     setButtonFeedback(button, 'success', 'Gespeichert');
-    showToast(`Konfiguration gespeichert: ${configSaveSummaryInline(config)}`, 'ok');
+    showToast(result.restartRequired ? 'Gespeichert. Der neue Web-Port gilt nach dem Neustart.' : `Konfiguration gespeichert: ${configSaveSummaryInline(config)}`, 'ok');
+    await refreshAfterSave();
   } catch (error) {
     setButtonFeedback(button, 'error', 'Fehler');
     showToast(error.message, 'error');
   }
 }
 
-async function saveJsonConfig(button) {
-  if (configWritePending) return;
-  try {
-    const nextConfig = JSON.parse(configEditor.value);
-    const validation = validateConfigBeforeSave(nextConfig);
-    if (validation.length) {
-      setButtonFeedback(button, 'error', 'Prüfen');
-      showToast(validation[0], 'error');
-      return;
-    }
-    if (!confirmConfigSave(nextConfig)) return;
-    setButtonFeedback(button, 'pending', 'Speichert');
-    const result = await writeConfigJson('/api/config', nextConfig);
-    config = result.config;
-    clearDraftCommands();
-    populateForms();
-    updateDryRunUi(Boolean(config.loxone?.dryRun));
-    renderCommands();
-    renderCommandEditor();
-    syncJsonFromForms();
-    captureSavedConfigSnapshot();
-    markConfigClean();
-    await loadTtsStatus();
-    await loadTtsDevices();
-    await loadAlexaBridgeStatus();
-    await loadDiscoveryStatus();
-    await loadSetupStatus();
-    await loadPreflightStatus();
+function saveJsonConfig(button) { return saveConfig(button, true); }
+
+let refreshQueue = Promise.resolve();
+function refreshAfterSave() {
+  refreshQueue = refreshQueue.catch(() => {}).then(async () => {
+    await Promise.allSettled([loadTtsStatus().then(() => loadTtsDevices()), loadAlexaBridgeStatus(), loadDiscoveryStatus(), loadSetupStatus(), loadPreflightStatus()]);
     renderIntegrations();
     renderDashboard();
-    setButtonFeedback(button, 'success', 'Gespeichert');
-    showToast(`JSON gespeichert: ${configSaveSummaryInline(config)}`, 'ok');
-  } catch (error) {
-    setButtonFeedback(button, 'error', 'Fehler');
-    showToast(error.message, 'error');
-  }
+  });
+  return refreshQueue;
 }
 
 function validateConfigBeforeSave(nextConfig) {
@@ -742,11 +713,17 @@ async function postJson(url, payload) {
 async function putJson(url, payload) {
   const response = await adminFetch(url, {
     method: 'PUT',
-    headers: { 'content-type': 'application/json' },
+    headers: configWriteHeaders(),
     body: JSON.stringify(payload)
   });
   await ensureOk(response);
-  return response.json();
+  const data = await response.json();
+  configRevision = response.headers.get('etag') || configRevision;
+  return data;
+}
+
+function configWriteHeaders() {
+  return { 'content-type': 'application/json', ...(configRevision ? { 'if-match': configRevision } : {}) };
 }
 
 async function exportBackup(button) {
@@ -763,7 +740,6 @@ async function exportBackup(button) {
     const blob = new Blob([`${JSON.stringify(backupPayload, null, 2)}\n`], { type: 'application/json' });
     downloadBlob(blob, filenameFromResponse(response) || `loxevo-backup-${timestampForFile(new Date())}.json`);
     localStorage.setItem(LAST_BACKUP_EXPORT_KEY, new Date().toISOString());
-    configDirty = false;
     await loadPreflightStatus();
     renderDashboard();
     await loadEvents();
@@ -837,7 +813,7 @@ async function importBackup(button) {
     setButtonFeedback(button, 'pending', 'Importiert');
     const response = await adminFetch('/api/backup/restore', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: configWriteHeaders(),
       body: text
     });
     const result = await response.json().catch(() => ({}));
@@ -845,6 +821,7 @@ async function importBackup(button) {
       throw new Error(result.error || `HTTP ${response.status}`);
     }
 
+    configRevision = response.headers.get('etag') || configRevision;
     config = result.config;
     populateForms();
     clearDraftCommands();
@@ -1243,6 +1220,7 @@ function renderTtsAuthDetails() {
     }
     if (auth.lastAuthRefreshAt) lines.push(`Letzter Auth-Refresh: ${formatDateTime(auth.lastAuthRefreshAt)}`);
     lines.push(`TTS-Inventar: ${ttsStatus.inventoryReady === true ? 'bestätigt' : 'nicht bestätigt'}${ttsStatus.lastInventoryRefreshAt ? `, Stand ${formatDateTime(ttsStatus.lastInventoryRefreshAt)}` : ''}. Echo-Inventar und Amazon-Anmeldung sind unabhängig von der lokalen Alexa-Gerätesuche (SSDP).`);
+    if (ttsStatus.missingTargets?.length) lines.push(`Nicht gefundene TTS-Ziele: ${escapeHtml(ttsStatus.missingTargets.join(', '))}. Andere Geräte bleiben nutzbar.`);
     if (auth.lastCookiePersistAt) lines.push(`Cookie zuletzt gespeichert: ${formatDateTime(auth.lastCookiePersistAt)}`);
     if (auth.lastAuthError) lines.push(`Letzter Auth-Hinweis: ${escapeHtml(auth.lastAuthError)}`);
     if (auth.loginProxyActive) {
@@ -3089,6 +3067,7 @@ function populateForms() {
   ttsProxyPort.value = config.tts?.proxyPort || '';
   ttsDefaultVolume.value = config.tts?.defaultVolume ?? 40;
   ttsAlarmVolume.value = config.tts?.alarmVolume ?? 100;
+  ttsCommandConfirmationMode.value = config.tts?.commandConfirmationMode ?? 'custom';
   updateTtsVolumeLabels();
   ttsDefaultDevices.value = listToLines(config.tts?.defaultDevices);
   ttsAllDevices.value = listToLines(config.tts?.allDevices);
@@ -3194,7 +3173,7 @@ function filterConfiguredCommands(entries) {
       command.function,
       command.action,
       command.offCommand,
-      command.confirmation?.text,
+      command.confirmation?.kind === 'phrase' ? 'Alexa-Bestätigungsphrase' : command.confirmation?.text,
       command.alexaExpose === false ? 'intern' : 'alexa',
       command.confirmation?.enabled ? 'rueckmeldung' : '',
       target.type,
@@ -3219,6 +3198,16 @@ function matchesCommandViewFilter(commandKey, command, filter) {
   if (filter === 'confirmation') return command.confirmation?.enabled === true;
   if (filter === 'issues') return commandValidationIssues(commandKey, command).length > 0;
   return true;
+}
+
+function populateConfirmationTargets(select, selected) {
+  const names = new Map(ttsDevices.map((device) => [device.serial, device.name || device.serial]));
+  for (const list of ['defaultDevices', 'allDevices', 'alarmDevices']) {
+    for (const id of config?.tts?.[list] || []) if (id && !names.has(id)) names.set(id, id);
+  }
+  if (selected && !names.has(selected)) names.set(selected, selected + ' (nicht im Inventar)');
+  select.replaceChildren(new Option('Standard-TTS-Ziele', ''), ...Array.from(names, ([id, name]) => new Option(name, id)));
+  select.value = selected;
 }
 
 function createCommandCard(commandKey, command) {
@@ -3362,12 +3351,17 @@ function createCommandCard(commandKey, command) {
       <span class="compact-help inline-help-text" hidden>Wenn aktiv, wird dieser aktive Befehl bei der Alexa-Gerätesuche als eigenes virtuelles Gerät in der Alexa-App sichtbar und kann dort für Sprache, App-Bedienung und Routinen genutzt werden. Wenn deaktiviert, bleibt der Befehl nur innerhalb von LoxEvo nutzbar, sofern Befehl verwenden aktiv ist. Befehle, die im Feld Aus-Befehl beim Ausschalten eingetragen werden, sollten meist nicht zusätzlich als Alexa-Gerät angeboten werden, sonst können Gruppen oder Routinen denselben Aus-Befehl doppelt auslösen.</span>
     </label>
     <div class="option-label command-confirmation-block">
-      <span class="option-label-head">Rückmeldung<button type="button" class="info-button info-button-small inline-help-button" aria-expanded="false" aria-label="Rückmeldung erklären">i</button></span>
+      <span class="option-label-head">LoxEvo-Rückmeldung<button type="button" class="info-button info-button-small inline-help-button" aria-expanded="false" aria-label="LoxEvo-Rückmeldung erklären">i</button></span>
       <div class="command-confirmation-control">
-        <label class="checkbox-row inline"><input class="command-confirmation-enabled" type="checkbox"><span>Sprechen</span></label>
-        <input class="command-confirmation-text" type="text" maxlength="300" placeholder="OK">
+        <select class="command-confirmation-kind" aria-label="Art der zusätzlichen Rückmeldung">
+          <option value="">Keine zusätzliche Ansage</option>
+          <option value="text">Eigener Text</option>
+          <option value="phrase">Alexa-Bestätigungsphrase</option>
+        </select>
+        <input class="command-confirmation-text" aria-label="Rückmeldungstext" type="text" maxlength="300" placeholder="OK">
+        <label class="command-confirmation-target">Ausgabe auf<select class="command-confirmation-device"></select></label>
       </div>
-      <span class="compact-help inline-help-text" hidden>Wenn aktiv, spricht LoxEvo nach einem erfolgreichen Alexa-Befehl den Rückmeldungstext über die Standard-TTS-Geräte. Der Loxone-Befehl und die Alexa-Antwort werden dadurch nicht blockiert; die Ausgabe kommt so schnell, wie Alexa TTS gerade reagiert.</span>
+      <span class="compact-help inline-help-text" hidden>LoxEvo fordert entweder deinen Text oder eine Phrase auf dem gewählten Echo an. Bei der Phrase wählt Alexa die Worte; dein Text wird nicht zusätzlich gesprochen. Alexas eigene Antwort auf den Schaltbefehl ist unabhängig. Mit „Keine zusätzliche Ansage“ spricht nur Alexa, falls sie selbst antwortet.</span>
     </div>
   `;
   alexa.querySelector('.command-alexa-mode').value = command.alexaMode === 'action' ? 'action' : 'switch';
@@ -3383,8 +3377,22 @@ function createCommandCard(commandKey, command) {
   alexa.insertBefore(offTargetLabel, alexaExposeLabel || alexa.firstChild);
   alexa.querySelector('.command-off-target').value = target.type === 'raw' ? target.offPath : target.offValue;
   alexa.querySelector('.command-alexa-expose').checked = command.alexaExpose !== false;
-  alexa.querySelector('.command-confirmation-enabled').checked = command.confirmation?.enabled === true;
-  alexa.querySelector('.command-confirmation-text').value = command.confirmation?.text || 'OK';
+  const kind = alexa.querySelector('.command-confirmation-kind');
+  const text = alexa.querySelector('.command-confirmation-text');
+  const device = alexa.querySelector('.command-confirmation-device');
+  const targetLabel = alexa.querySelector('.command-confirmation-target');
+  kind.value = command.confirmation?.enabled ? command.confirmation.kind || 'text' : '';
+  text.value = command.confirmation?.text || '';
+  const savedDevice = command.confirmation?.device || '';
+  device.add(new Option(savedDevice || 'Standard-TTS-Ziele', savedDevice));
+  device.addEventListener('focus', () => populateConfirmationTargets(device, device.value));
+  const updateFeedbackFields = () => {
+    text.hidden = kind.value !== 'text';
+    targetLabel.hidden = !kind.value;
+    if (kind.value && device.options.length === 1) populateConfirmationTargets(device, device.value);
+  };
+  kind.addEventListener('change', updateFeedbackFields);
+  updateFeedbackFields();
 
   const raw = document.createElement('div');
   raw.className = 'form-row';
@@ -3572,7 +3580,7 @@ function commandValidationIssues(commandKey, command = {}, commandMap = getConfi
     }
   }
 
-  if (command.confirmation?.enabled === true && !String(command.confirmation.text || '').trim()) {
+  if (command.confirmation?.enabled === true && command.confirmation.kind !== 'phrase' && !String(command.confirmation.text || '').trim()) {
     addRequiredIssue('Text fehlt', 'Rückmeldung ist aktiv, aber der Rückmeldungstext fehlt.');
   }
   if (command.alexaExpose !== false && command.enabled === false) {
@@ -3980,6 +3988,9 @@ function collectConfigFromForms() {
   nextConfig.tts.proxyPort = ttsProxyPort.value ? numberInRange(ttsProxyPort.value, 0, 0, 65535) : 0;
   nextConfig.tts.defaultVolume = numberInRange(ttsDefaultVolume.value, 40);
   nextConfig.tts.alarmVolume = numberInRange(ttsAlarmVolume.value, 100);
+  if (ttsCommandConfirmationMode.value !== 'custom' || nextConfig.tts.commandConfirmationMode !== undefined) {
+    nextConfig.tts.commandConfirmationMode = ttsCommandConfirmationMode.value;
+  }
   nextConfig.tts.defaultDevices = linesToDeviceList(ttsDefaultDevices.value);
   nextConfig.tts.allDevices = linesToDeviceList(ttsAllDevices.value);
   nextConfig.tts.alarmDevices = linesToDeviceList(ttsAlarmDevices.value);
@@ -4030,8 +4041,16 @@ function collectCommandFromCard(card, commandKey) {
   const offCommand = normalizeInputKey(card.querySelector('.command-off-command')?.value || '');
   const offTarget = card.querySelector('.command-off-target')?.value.trim() || '';
   const alexaExpose = card.querySelector('.command-alexa-expose')?.checked !== false;
-  const confirmationEnabled = card.querySelector('.command-confirmation-enabled')?.checked === true;
-  const confirmationText = card.querySelector('.command-confirmation-text')?.value.trim() || 'OK';
+  const kind = card.querySelector('.command-confirmation-kind').value;
+  const device = card.querySelector('.command-confirmation-device').value;
+  const text = card.querySelector('.command-confirmation-text').value.trim();
+  const confirmation = { ...originalConfirmation, enabled: true };
+  if (kind === 'phrase' || (kind === 'text' && originalConfirmation.kind === 'text')) confirmation.kind = kind;
+  else delete confirmation.kind;
+  if (device) confirmation.device = device;
+  else delete confirmation.device;
+  if (text || kind === 'text') confirmation.text = text || 'OK';
+  else delete confirmation.text;
 
   return {
     ...original,
@@ -4044,7 +4063,7 @@ function collectCommandFromCard(card, commandKey) {
     ...(alexaMode === 'action' ? { alexaMode: 'action' } : {}),
     ...(offCommand ? { offCommand } : {}),
     ...(alexaExpose ? {} : { alexaExpose: false }),
-    ...(confirmationEnabled ? { confirmation: { ...originalConfirmation, enabled: true, text: confirmationText } } : {}),
+    ...(kind ? { confirmation } : {}),
     loxone: {
       ...originalTarget,
       type: loxoneType,
@@ -4565,6 +4584,16 @@ function renderEvents(events) {
     const detail = document.createElement('div');
     detail.className = 'event-detail';
     detail.textContent = eventDetailText(event);
+    if (event.requestId && ['alexa-command', 'alexa-confirmation'].includes(event.type)) {
+      const trace = document.createElement('button');
+      trace.className = 'secondary'; trace.type = 'button'; trace.textContent = 'Ablauf ' + event.requestId.slice(0, 8);
+      trace.title = 'Zugehörigen Schaltauftrag und TTS-Rückmeldung anzeigen';
+      trace.onclick = () => {
+        eventSearch.value = event.requestId;
+        document.querySelector('.event-filter[data-event-filter="all"]').click();
+      };
+      meta.append(' ', trace);
+    }
     row.append(meta, detail);
     eventsEl.append(row);
   });
@@ -4587,6 +4616,7 @@ function compactEvents(events) {
 
 function eventSignature(event) {
   return [
+    event.requestId || '',
     event.type || '',
     event.status || '',
     event.key || '',
@@ -4621,7 +4651,7 @@ function filterEvents(events) {
   return events.filter((event) => {
     const bucket = eventBucket(event);
     const matchesFilter = activeEventFilter === 'all' || bucket === activeEventFilter || (activeEventFilter === 'error' && (event.severity === 'error' || /error|failed|not-ready|unconfirmed|partial/.test(event.status || '')));
-    const text = normalizeText(`${event.type || ''} ${event.status || ''} ${event.key || ''} ${event.label || ''} ${event.text || ''} ${event.url || ''} ${event.error || ''}`);
+    const text = normalizeText(`${event.type || ''} ${event.status || ''} ${event.key || ''} ${event.label || ''} ${event.text || ''} ${event.url || ''} ${event.error || ''} ${event.requestId || ''} ${event.confirmation || ''}`);
     return matchesFilter && (!search || text.includes(search));
   });
 }
@@ -4636,6 +4666,12 @@ function eventBucket(event) {
 }
 
 function eventDetailText(event) {
+  if (event.type === 'alexa-command' && Number.isFinite(event.durationMs)) {
+    return [event.label || event.key, event.text || event.url, event.receivedAt && `Eingang: ${formatTime(event.receivedAt)}`, `Loxone: ${event.durationMs} ms`, `Wartezeit: ${event.queueMs ?? 0} ms`, event.confirmation].filter(Boolean).join(' | ');
+  }
+  if (event.type === 'alexa-confirmation') {
+    return [event.text, event.error, Number.isFinite(event.durationMs) && `TTS-Anfrage: ${event.durationMs} ms`].filter(Boolean).join(' | ');
+  }
   if (String(event.type || '').startsWith('tts')) {
     const parts = [];
     if (event.key) parts.push(`Befehl: ${event.key}`);

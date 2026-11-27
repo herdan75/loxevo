@@ -110,7 +110,7 @@ export class LoxoneClient {
       throw new Error(`Loxone HTTP ${response.status}.`);
     }
 
-    assertLoxoneResponse(text);
+    assertLoxoneResponse(text, entry.type !== 'raw');
 
     return { ...entry, url, response: text };
   }
@@ -157,15 +157,18 @@ export class LoxoneClient {
   }
 }
 
-export function assertLoxoneResponse(text) {
+export function assertLoxoneResponse(text, requireConfirmation = false) {
   let code;
   try {
     const payload = JSON.parse(text);
     code = payload?.LL?.Code ?? payload?.LL?.code;
   } catch {
-    code = String(text).match(/<LL\b[^>]*\bCode\s*=\s*["'](\d+)["']/i)?.[1];
+    code = String(text).match(/^\s*(?:<\?xml[^?]*\?>\s*)?<LL\b[^>]*\bCode\s*=\s*["'](\d+)["'][^>]*\/?\s*>(?:\s*<\/LL>)?\s*$/i)?.[1];
   }
   if (code !== undefined && Number(code) >= 400) throw new Error(`Loxone Antwortcode ${Number(code)}.`);
+  if (requireConfirmation && !/^2\d\d$/.test(String(code))) {
+    throw Object.assign(new Error('Ausführung unbestätigt: keine gültige Erfolgsantwort vom Miniserver.'), { code: 'LOXONE_UNCONFIRMED' });
+  }
 }
 
 function resolveCommandType(command) {

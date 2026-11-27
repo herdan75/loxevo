@@ -1,6 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { hasCommandOffTarget, isCommandType, isValidLoxoneUuid, readCommandTarget, resolveCommandKey, normalizeCommandKey as normalizeConfigCommandKey } from './command-utils.js';
+import { CONFIRMATION_MODES, hasCommandOffTarget, isCommandType, isValidLoxoneUuid, readCommandTarget, resolveCommandKey, normalizeCommandKey as normalizeConfigCommandKey } from './command-utils.js';
 import { writePrivateFile } from './file-security.js';
 
 const DEFAULT_CONFIG_PATH = './config.json';
@@ -63,6 +63,9 @@ export function validateConfig(config, options = {}) {
     if (value !== undefined && (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string'))) throw new Error(`tts.${key} muss eine Liste von Gerätekennungen sein.`);
   }
   const strictCommandValidation = options.strictCommandValidation !== false;
+  if (config.tts?.commandConfirmationMode !== undefined && !CONFIRMATION_MODES.includes(config.tts.commandConfirmationMode)) {
+    throw new Error('Ungültiger Modus für Alexa-Befehlsrückmeldungen.');
+  }
   const reportCommandIssue = (message) => {
     if (strictCommandValidation) {
       throw new Error(message);
@@ -116,11 +119,14 @@ export function validateConfig(config, options = {}) {
       }
 
       if (command.confirmation?.enabled) {
+        const { kind, device } = command.confirmation;
+        if (kind !== undefined && !['text', 'phrase'].includes(kind)) reportCommandIssue(`Unbekannte Rückmeldungsart für Befehl "${commandName}".`);
+        if (device !== undefined && (typeof device !== 'string' || device.length > 200)) reportCommandIssue(`Ungültiges Rückmeldeziel für Befehl "${commandName}".`);
         const confirmationText = String(command.confirmation.text || '').trim();
-        if (!confirmationText) {
+        if (!confirmationText && kind !== 'phrase') {
           reportCommandIssue(`Rückmeldungstext für Befehl "${commandName}" fehlt.`);
         }
-        if (confirmationText.length > 300) {
+        if (kind !== 'phrase' && confirmationText.length > 300) {
           reportCommandIssue(`Rückmeldungstext für Befehl "${commandName}" ist zu lang.`);
         }
       }
@@ -190,7 +196,7 @@ async function readConfigOrCreateDefault(path) {
 export function normalizeConfig(config) {
   delete config.security;
   config.server ||= {};
-  config.server.port = Number(process.env.PORT || config.server.port || config.bridge?.port || 8080);
+  config.server.port = Number(config.server.port || config.bridge?.port || 8080);
   config.server.name ||= config.bridge?.name || 'LoxEvo';
   config.alexaBridge ||= {};
   config.alexaBridge.enabled = config.alexaBridge.enabled === true;
@@ -250,7 +256,7 @@ export function normalizeConfig(config) {
         command.confirmation = {
           ...confirmation,
           enabled: true,
-          text: confirmationText || 'OK'
+          ...(confirmationText || confirmation.kind !== 'phrase' ? { text: confirmationText || 'OK' } : {})
         };
       } else {
         delete command.confirmation;

@@ -4,11 +4,15 @@
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![License: Source available](https://img.shields.io/badge/License-source--available-orange.svg)](LICENSE)
 
-> **Status: Version 1.0.31 / Korrigierter Loxone-Auswahlassistent auf develop**
+> **Version 1.0.32 auf develop: Rückmeldungen nach Alexa-Schaltbefehlen**
 >
-> Dieser Stand ergänzt die Stabilitätskorrekturen aus 1.0.30 um eine korrigierte Bausteinauswahl mit Unterstützung für einzelne Lichtkreise. Prüfnachweise und Grenzen stehen im [Prüfbericht 1.0.31](docs/validation-1.0.31.md). Ein kontrollierter Langzeittest mit echten Echo-Geräten und dem eigenen Miniserver bleibt erforderlich. Neue Befehle zunächst im Dry-Run prüfen; Dry-Run verhindert keine TTS-Ausgabe.
+> Pro Befehl fordert LoxEvo entweder einen eigenen Text, eine Alexa-Phrase oder keine zusätzliche Ansage an. Alexas eigene Schaltantwort bleibt unabhängig. [Prüfumfang und Grenzen](docs/validation-confirmations.md) · [Update auf dem LoxBerry](INSTALL.md#updates).
 
 Eigene LoxBerry-Zentrale für Alexa, Echo-TTS und Loxone.
+
+### Update 1.0.32
+
+Gespeicherte Befehlstexte und Gerätezuordnungen bleiben erhalten. Ohne expliziten Rückmeldemodus spricht LoxEvo ein einfaches „OK“ nach dem Schalten nicht mehr. Wer es weiterhin hören möchte, wählt unter **Konfiguration → Alexa TTS → Rückmeldung nach Alexa-Befehlen** den Modus **Wie im einzelnen Befehl eingestellt (auch „OK“)**. Bei normalen Lichtbefehlen verhindert **Keine zusätzliche Ansage** in der Befehlskarte eine zweite Antwort von LoxEvo. Normale TTS-Meldungen und Alarme sind davon nicht betroffen.
 
 ### Update 1.0.31
 
@@ -303,7 +307,19 @@ Pro Befehl kann ausserdem gesteuert werden, ob er als eigenes Alexa-Gerät angeb
 
 Wenn ein Aus-Befehl nicht als Alexa-Gerät angeboten wird, braucht Alexa trotzdem ein sichtbares Ziel für die Sprache. Für Sätze wie `Alexa, Licht Küche aus` empfiehlt sich entweder ein sichtbares Basis-Gerät `Licht Küche` mit passendem Aus-Befehl oder eine Alexa-Gruppe `Küche`, in der die sichtbaren Küchen-Geräte liegen.
 
-Optional kann pro Befehl eine TTS-Rückmeldung aktiviert werden. Dann spricht LoxEvo nach einem erfolgreichen Alexa-Befehl den hinterlegten Text, zum Beispiel `OK`, über die Standard-TTS-Geräte. Der eigentliche Loxone-Befehl und die Alexa-Antwort werden dadurch nicht blockiert; die Rückmeldung läuft im Hintergrund und kommt so schnell, wie Alexa TTS gerade reagiert. Das ist kein natives Alexa-Acknowledge der Hue-Emulation, sondern eine LoxEvo-Rückmeldung über die konfigurierte TTS-Funktion.
+**Wer sagt „OK“?** Alexas eigene Antwort und die optionale Sprachausgabe von LoxEvo sind unabhängig. Unter **Konfiguration → Alexa TTS → Rückmeldung nach Alexa-Befehlen** lässt sich zentral auswählen:
+
+- **Gewählte Texte und Phrasen, kein Standard-„OK“** (Standard): Ein einfacher Text wie „OK“ oder „Okay“ bleibt gespeichert, wird aber nicht gesprochen. Ein individueller Text wie „Nachtbeleuchtung aktiviert“ oder eine ausdrücklich gewählte Phrase wird ausgegeben.
+- **Wie im einzelnen Befehl eingestellt (auch „OK“)**: Wähle diesen Modus, wenn ein als eigener Text eingetragenes „OK“ gesprochen werden soll.
+- **Nur Alexas eigene Rückmeldung**: LoxEvo sendet nach dem Schalten keine zusätzliche Ansage. Ob Alexa selbst spricht oder einen Ton ausgibt, bestimmt Alexa.
+
+Pro Befehl ist unter **LoxEvo-Rückmeldung** genau eine Auswahl aktiv: **Keine zusätzliche Ansage**, **Eigener Text** oder **Alexa-Bestätigungsphrase**. Beide Sprachvarianten werden von LoxEvo angefordert. Bei der Phrase wählt Alexa den Wortlaut; dein gespeicherter Text wird nicht mitgesendet. Als Ziel kannst du ein Echo wählen oder die Standard-TTS-Ziele verwenden.
+
+Bei gleichgerichteten Hue-Aufträgen innerhalb von zwei Sekunden fordert LoxEvo pro erkanntem Echo nur die erste generische Bestätigung an: „OK“ oder Phrase. Das gilt auch für eine Gruppe und eines ihrer Mitglieder, wenn das lokale Alexa-Inventar die Gruppe auflösen kann. Ohne vollständiges Inventar lassen sich nur gleiche Zielkennungen erkennen. Die Ansage bestätigt den ersten erfolgreichen Auftrag, nicht die ganze Gruppe.
+
+Die lokale Hue-Schnittstelle liefert LoxEvo weder die Seriennummer des mithörenden Echos noch eine Rückmeldung über dessen Lautsprecher. Eine zweite TTS-Ausgabe „nur wenn Alexa nichts gesagt hat“ ist deshalb nicht zuverlässig möglich. Im [Amazon-Kurzmodus](https://digprjsurvey.amazon.com/csad/help/node/GG8YE9UVRUGMH29Z) kann ein kurzer Ton die gesprochene Bestätigung ersetzen. Im Protokoll verbindet **Ablauf** den einzelnen Schaltauftrag mit seiner optionalen TTS-Antwort. Eine native Alexa-Ansage erscheint dort nicht.
+
+Das Schalten wartet nie auf diese Ansage. Im Dry-Run erfolgt keine LoxEvo-Schaltbestätigung. Explizite TTS-Meldungen (auch mit dem Text „OK“) und Alarme werden durch diese Einstellung nicht unterdrückt. Im **Protokoll → Alexa** zeigt `alexa-command` die Wartezeit vor dem Schalten und die Loxone-Anfragedauer; `alexa-confirmation` zeigt die Dauer der TTS-Anfrage. Der tatsächliche Beginn der Wiedergabe am Echo ist nicht messbar.
 
 ## Praxisbeispiele
 

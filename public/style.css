@@ -1541,13 +1541,13 @@ input[type='range'] {
 
 .command-confirmation-control {
   display: grid;
-  grid-template-columns: auto minmax(110px, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
   align-items: center;
 }
 
-.command-confirmation-control .checkbox-row.inline {
-  min-height: 42px;
+.command-confirmation-control [hidden] {
+  display: none;
 }
 
 .section-head.compact {

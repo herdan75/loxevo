@@ -1,6 +1,6 @@
 {
   "name": "loxevo",
-  "version": "1.0.31",
+  "version": "1.0.32",
   "description": "Eigene LoxBerry-Zentrale für Alexa, Echo-TTS und Loxone.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -19,7 +19,7 @@
   },
   "overrides": {
     "alexa-cookie2": { "cookie": "0.7.2" },
-    "express": { "qs": "6.16.0" }
+    "express": { "qs": "6.16.2" }
   },
   "engines": {
     "node": ">=24"

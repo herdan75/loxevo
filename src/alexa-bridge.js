@@ -199,8 +199,8 @@ export class AlexaBridgeService {
     }
 
     if (req.method === 'GET' && pathParts.length === 4 && pathParts[2] === 'lights') {
-      const lights = this.getHueLights();
-      const light = lights[pathParts[3]];
+      const device = this.findDevice(pathParts[3]);
+      const light = device && this.toHueLight(device);
       this.logHueLightResponse(pathParts[3], light);
       if (!light) return helpers.sendJson(res, [{ error: { type: 3, description: 'resource not available' } }], 404);
       return helpers.sendJson(res, light);
@@ -216,7 +216,7 @@ export class AlexaBridgeService {
 
   async handleLightState(res, id, body, helpers) {
     if (this.handlers.getDeviceIdError?.()) return helpers.sendJson(res, [{ error: { type: 901, description: 'Device identities unavailable' } }], 503);
-    const device = this.getDevices().find((item) => item.id === id);
+    const device = this.findDevice(id);
     if (!device) {
       return helpers.sendJson(res, [{ error: { type: 3, description: 'resource not available' } }], 404);
     }
@@ -231,7 +231,7 @@ export class AlexaBridgeService {
         const request = { on: requestedState, at: now };
         this.requestedStates.set(id, request);
         const options = { offTarget: commandRequest.offTarget === true };
-        const execute = this.handlers.captureCommand?.(commandRequest.commandKey, options) || (() => this.handlers.executeCommand(commandRequest.commandKey, options));
+        const execute = this.handlers.captureCommand?.(commandRequest.commandKey, options, requestedState) || (() => this.handlers.executeCommand(commandRequest.commandKey, options));
         const pending = this.deviceExecutions.get(id) || Promise.resolve();
         const execution = pending.catch(() => {}).then(async () => {
           await execute();
@@ -241,7 +241,7 @@ export class AlexaBridgeService {
         this.deviceExecutions.set(id, execution);
         execution.catch((error) => {
           if (this.requestedStates.get(id) === request) this.requestedStates.delete(id);
-          this.handlers.addEvent?.({ type: 'alexa-command', status: 'error', key: commandRequest.commandKey, text: error.message });
+          this.handlers.addEvent?.({ type: 'alexa-command', status: error.code === 'LOXONE_UNCONFIRMED' ? 'unconfirmed' : 'error', key: commandRequest.commandKey, text: error.message, ...error.trace });
         }).finally(() => { if (this.deviceExecutions.get(id) === execution) this.deviceExecutions.delete(id); });
       } else if (!commandRequest && device.alexaMode === 'action' && !requestedState) {
         this.requestedStates.set(id, { on: false, at: now });
@@ -561,6 +561,18 @@ export class AlexaBridgeService {
     };
   }
 
+  findDevice(id) {
+    if (!this.handlers.getDeviceKey) return this.getDevices().find((item) => item.id === id);
+    const commandKey = this.handlers.getDeviceKey(id);
+    const command = commandKey && this.handlers.getCommands()?.[commandKey];
+    if (!command || command.enabled === false || command.alexaExpose === false) return null;
+    return this.describeDevice(id, commandKey, command, this.getBridgeId());
+  }
+
+  describeDevice(id, commandKey, command, bridgeId) {
+    return { id, commandKey, name: getAlexaDeviceName(command, commandKey), alexaMode: getAlexaMode(command), uniqueId: makeLightUniqueId(bridgeId, id) };
+  }
+
   getDevices() {
     const commands = this.handlers.getCommands?.() || {};
     const bridgeId = this.getBridgeId();
@@ -570,13 +582,7 @@ export class AlexaBridgeService {
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([commandKey, command]) => {
         const id = this.handlers.getDeviceId ? this.handlers.getDeviceId(commandKey) : allocateLegacyDeviceId(commandKey, usedIds);
-        return {
-          id,
-          commandKey,
-          name: getAlexaDeviceName(command, commandKey),
-          alexaMode: getAlexaMode(command),
-          uniqueId: makeLightUniqueId(bridgeId, id)
-        };
+        return this.describeDevice(id, commandKey, command, bridgeId);
       }).filter((device) => device.id);
   }
 

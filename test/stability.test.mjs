@@ -11,6 +11,10 @@ import { DeviceIdRegistry, allocateLegacyDeviceId } from '../src/device-ids.js';
 import { AlexaBridgeService, isSsdpPortInUseError } from '../src/alexa-bridge.js';
 import { appendEvent, MAX_EVENTS, MAX_EVENT_BYTES } from '../src/event-buffer.js';
 import { LoxoneClient } from '../src/loxone.js';
+import { claimConfirmationTargets, planCommandConfirmation, createConfirmationBursts } from '../src/command-utils.js';
+import { validateConfig } from '../src/config.js';
+import { DiscoveryControl } from '../src/discovery-control.js';
+import { createServer } from 'node:http';
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'loxevo-stability-'));
@@ -19,6 +23,111 @@ async function fixture(t) {
   t.after(async () => { await service.dispose(); await rm(dir, { recursive: true, force: true }); });
   return { service, dir, root };
 }
+
+test('confirmation policy keeps configured texts and never reinitializes Alexa', async (t) => {
+  const { service, root } = await fixture(t);
+  const command = { confirmation: { enabled: true, text: 'OK' } };
+  assert.equal(planCommandConfirmation(command), null);
+  assert.deepEqual(planCommandConfirmation(command, 'configured'), { kind: 'text', text: 'OK', generic: true, device: null });
+  assert.equal(planCommandConfirmation(command, 'configured', true), null);
+  for (const text of ['OK', 'okay!', 'O. K.']) {
+    assert.equal(planCommandConfirmation({ confirmation: { enabled: true, text } }, 'custom'), null);
+  }
+  command.confirmation.text = 'OK, das Licht ist aus.';
+  assert.equal(planCommandConfirmation(command, 'custom').text, command.confirmation.text);
+  assert.equal(planCommandConfirmation(command, 'alexa'), null);
+  command.confirmation.enabled = false;
+  assert.equal(planCommandConfirmation(command), null);
+  const next = { ...root, commands: {}, loxone: { baseUrl: 'http://localhost' }, tts: { ...root.tts, commandConfirmationMode: 'custom' } };
+  assert.equal(service.requiresRestart(next), false);
+  assert.doesNotThrow(() => validateConfig(next));
+  next.tts.commandConfirmationMode = 'unexpected';
+  assert.throws(() => validateConfig(next), /Modus/);
+});
+
+test('an explicit phrase ignores the retained OK, never overrides mute and never needs a text', () => {
+  for (const text of ['OK', 'Eigener Text', undefined]) {
+    const command = { confirmation: { enabled: true, kind: 'phrase', device: ' K ', text } };
+    for (const mode of ['configured', 'custom']) {
+      assert.deepEqual(planCommandConfirmation(command, mode), { kind: 'phrase', generic: true, device: 'K' });
+      assert.equal(planCommandConfirmation(command, mode, true), null);
+    }
+    assert.equal(planCommandConfirmation(command, 'alexa'), null);
+    command.confirmation.enabled = false;
+    assert.equal(planCommandConfirmation(command), null);
+  }
+});
+
+test('confirmation bursts use arrival time, direction and targets, never delay or extend the window', () => {
+  const capture = createConfirmationBursts();
+  const a = capture(false, 0), b = capture(false, 1999), on = capture(true, 1999), next = capture(false, 2000);
+  assert.deepEqual(claimConfirmationTargets(b, ['B', 'A', 'B']), ['B', 'A']);
+  assert.deepEqual(claimConfirmationTargets(next, ['A', 'B']), ['A', 'B']);
+  assert.deepEqual(claimConfirmationTargets(a, ['A', 'B']), []);
+  assert.deepEqual(claimConfirmationTargets(a, ['A', 'C']), ['C']);
+  assert.deepEqual(claimConfirmationTargets(a, ['A']), []);
+  assert.deepEqual(claimConfirmationTargets(on, ['A']), ['A']);
+  assert.deepEqual(claimConfirmationTargets(on, ['A', 'B']), ['B']);
+});
+
+test('phrase builds one curated sequence for the selected echo even in overlapping targets', async (t) => {
+  const { service } = await fixture(t);
+  const AlexaRemote = createRequire(import.meta.url)('alexa-remote2');
+  const remote = new AlexaRemote();
+  remote.serialNumbers = { A: { serialNumber: 'A', deviceType: 'echo', deviceOwnerCustomerId: 'fixture' }, group: { clusterMembers: ['A'] } };
+  remote.ownerCustomerId = 'fixture';
+  service.ready = true; service.remote = remote;
+  const nodes = [];
+  remote.sendSequenceNode = async (node) => { nodes.push(node); };
+  await service.speakConfirmationPhrase(['group', 'A']);
+  assert.equal(nodes.length, 1);
+  const [{ type, operationPayload: payload }] = nodes;
+  assert.equal(type, 'Alexa.CannedTts.Speak');
+  assert.equal(payload.deviceSerialNumber, 'A');
+  assert.equal(payload.locale, service.getLocale());
+  assert.match(payload.cannedTtsStringId, /category-confirmations\//);
+  assert.equal(payload.textToSpeak, undefined);
+  const calls = [];
+  service.remote = { sendSequenceCommand: (device, command, value, cb) => { calls.push([device, command, value]); cb(new Error('not supported')); } };
+  await assert.rejects(service.speakConfirmationPhrase(['A']));
+  assert.deepEqual(calls, [['A', 'curatedtts', 'confirmations']]);
+});
+
+test('overlapping native groups and repeated fallback targets speak once per device per request', async (t) => {
+  const { service } = await fixture(t);
+  const serialNumbers = {
+    group: { clusterMembers: ['inner', 'A'] }, inner: { clusterMembers: ['A', 'B'] },
+    A: { deviceType: 'echo' }, B: { deviceType: 'echo' }
+  };
+  const nodes = [];
+  service.ready = true;
+  service.remote = { serialNumbers, ownerCustomerId: 'fixture', sendSequenceNode: async (node) => { nodes.push(node); } };
+  await service.speak('OK', ['group', 'A', 'inner']);
+  assert.deepEqual(nodes[0].nodesToExecute.map((node) => node.operationPayload.deviceSerialNumber), ['A', 'B']);
+  serialNumbers.inner.clusterMembers.push('group');
+  await assert.rejects(service.speak('test', ['group']));
+  assert.equal(nodes.length, 1);
+  const calls = [];
+  service.remote = { sendSequenceCommand: (device, _type, _text, callback) => { calls.push(device); callback(); } };
+  for (let i = 0; i < 2; i++) await service.speak('OK', [' A', 'A', 'B']);
+  assert.deepEqual(calls, ['A', 'B', 'A', 'B']);
+});
+
+test('discovery requires a helper status and does not follow redirects', async (t) => {
+  let mode = 'redirect'; const paths = [];
+  const server = createServer((req, res) => {
+    paths.push(req.url);
+    if (mode === 'redirect') res.writeHead(302, { location: '/wrong' }).end();
+    else res.end(mode === 'invalid' ? '<html></html>' : '{"ready":true}');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const client = new DiscoveryControl({ discovery: { helperUrl: 'http://127.0.0.1:' + server.address().port } });
+  assert.equal((await client.start()).available, false);
+  mode = 'invalid'; assert.equal((await client.getStatus()).available, false);
+  mode = 'valid'; assert.equal((await client.getStatus()).ready, true);
+  assert.deepEqual(paths, ['/start', '/status', '/status']);
+});
 
 test('failed candidate credentials never replace the ready owner; later refresh still persists', async (t) => {
   const { service } = await fixture(t);
@@ -91,6 +200,34 @@ test('retired inventory completion cannot damage or clear a newer pending refres
   assert.ok(service.inventoryRefreshPromise);
   finishNew(null, { devices: [{ serialNumber: 'NEW', deviceType: 'test' }] }); await after;
   assert.equal(service.inventoryReady, true); assert.ok(service.lastInventoryRefreshAt);
+});
+
+test('missing target leaves a healthy Echo and the ready session available', async (t) => {
+  const { service } = await fixture(t);
+  service.ready = true;
+  const a = { serialNumber: 'A', deviceType: 'echo', deviceOwnerCustomerId: 'test' };
+  let sent = 0, refreshes = 0;
+  service.remote = { serialNumbers: { A: a }, getDevices: (cb) => { refreshes++; cb(null, { devices: [a] }); }, sendSequenceNode: async () => { sent++; } };
+  await assert.rejects(service.speak('Test', ['absent']));
+  assert.equal(service.getStatus().ready, true);
+  assert.deepEqual(service.getStatus().missingTargets, ['absent']);
+  await service.speak('Test', ['A']);
+  assert.equal(refreshes, 1); assert.equal(sent, 1);
+});
+
+test('alarms restore real zero but never treat unknown volume as muted', async (t) => {
+  const { service } = await fixture(t); const events = [];
+  service.handlers.addEvent = (e) => events.push(e);
+  const target = { serialNumber: 'A', customerId: 'test', deviceType: 'echo' };
+  for (const value of [null, '', ' ', false, -1, 120, undefined]) {
+    service.remote = { getMedia: (_, cb) => cb(null, { volume: value }) };
+    const seq = await service.buildNativeSpeakAtVolumeNode('Alarm', 90, [target]);
+    assert.equal(seq.nodesToExecute.length, 2);
+    assert.ok(JSON.stringify(seq).includes('Alexa.Speak'));
+  }
+  assert.equal(events.filter((e) => e.type === 'tts-volume').length, 7);
+  service.remote = { getMedia: (_, cb) => cb(null, { volume: 0 }) };
+  assert.equal((await service.buildNativeSpeakAtVolumeNode('Alarm', 90, [target])).nodesToExecute.length, 3);
 });
 
 test('final unauthorized result is bounded and no longer READY; non-auth errors preserve auth', async (t) => {
@@ -344,8 +481,10 @@ test('adding an alphabetically earlier hash collision never retargets an existin
   }
   assert.ok(pair);
   await registry.load({ [pair[1]]: {} }); const original = registry.get(pair[1]);
+  assert.equal(registry.getKey(original), pair[1]);
   await registry.sync({ [pair[0]]: {}, [pair[1]]: {} });
   assert.equal(registry.get(pair[1]), original); assert.notEqual(registry.get(pair[0]), original);
+  assert.equal(registry.getKey(registry.get(pair[0])), pair[0]);
 });
 
 test('SSDP port conflicts do not hide permission or unrelated bind failures', () => {

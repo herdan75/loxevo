@@ -66,6 +66,7 @@ export class TtsService {
     this.lastInventoryRefreshAt = null;
     this.inventoryReady = null;
     this.lastDeviceError = null;
+    this.missingTargets = new Set();
     this.lastDelivery = null;
     this.activeForceCandidate = false;
     this.remoteGenerations = new WeakMap();
@@ -93,7 +94,7 @@ export class TtsService {
   requiresRestart(nextConfig) {
     const authSettings = (root) => {
       const settings = { ...root.tts };
-      for (const key of ['defaultDevices', 'allDevices', 'alarmDevices', 'defaultVolume', 'alarmVolume', 'ignoreZeroText']) delete settings[key];
+      for (const key of ['defaultDevices', 'allDevices', 'alarmDevices', 'defaultVolume', 'alarmVolume', 'ignoreZeroText', 'commandConfirmationMode']) delete settings[key];
       return JSON.stringify({ settings, ownIp: root.alexaBridge?.advertiseIp });
     };
     return authSettings(this.rootConfig) !== authSettings(nextConfig);
@@ -372,6 +373,7 @@ export class TtsService {
     this.auth = auth;
     this.inventoryReady = remote.serialNumbers ? Object.keys(remote.serialNumbers).length > 0 : null;
     this.lastInventoryRefreshAt = this.inventoryReady ? new Date().toISOString() : null;
+    this.missingTargets.clear();
     this.lastDeviceError = this.inventoryReady === false ? 'Alexa-Geräteinventar ist noch nicht bereit.' : null;
     this.ready = true;
     this.authState = AUTH_STATE.READY;
@@ -1171,12 +1173,17 @@ export class TtsService {
     this.lastError = 'Amazon-Login erforderlich. Der Login-Link ist abgelaufen.';
   }
 
+  get speechReady() {
+    return this.ready && this.inventoryReady !== false;
+  }
+
   getStatus() {
     return {
       enabled: Boolean(this.config.enabled),
-      ready: this.ready && this.inventoryReady !== false,
+      ready: this.speechReady,
       authReady: this.ready,
       inventoryReady: this.inventoryReady,
+      missingTargets: [...this.missingTargets],
       lastInventoryRefreshAt: this.lastInventoryRefreshAt,
       inventoryCount: Object.keys(this.remote?.serialNumbers || {}).length,
       error: this.lastError || this.lastDeviceError,
@@ -1355,6 +1362,11 @@ export class TtsService {
     return await this.sendSequenceToTargets('speak', text, targets);
   }
 
+  async speakConfirmationPhrase(devices) {
+    this.assertReady();
+    return this.sendSequence('curatedtts', 'confirmations', devices);
+  }
+
   async alarm(text, devices = firstNonEmpty(this.config.alarmDevices, this.config.allDevices, this.config.defaultDevices), volume = this.config.alarmVolume) {
     this.assertReady();
     return await this.speakAtVolume(text, normalizeVolume(volume, 100), devices);
@@ -1395,6 +1407,7 @@ export class TtsService {
         this.inventoryReady = true;
         this.lastInventoryRefreshAt = new Date().toISOString();
         this.lastDeviceError = null;
+        for (const target of this.missingTargets) if (this.findNativeDevice(target)) this.missingTargets.delete(target);
       } catch (error) {
         if (!this.disposed && remote === this.remote) {
           this.inventoryReady = false;
@@ -1412,20 +1425,18 @@ export class TtsService {
     return this.inventoryRefreshPromise;
   }
 
-  async withDeviceRecovery(action) {
+  async withDeviceRecovery(action, targets = []) {
     if (this.inventoryRefreshPromise) await this.inventoryRefreshPromise;
     try { return await action(); }
     catch (error) {
       if (!isUnknownDeviceError(error)) throw error;
-      this.inventoryReady = false;
-      this.lastDeviceError = 'Ein konfiguriertes Alexa-Gerät ist nicht im aktuellen Inventar.';
-      this.emitAuthEvent('device-inventory-refresh', this.lastDeviceError);
+      this.emitAuthEvent('device-inventory-refresh', 'Alexa-Ziel nicht gefunden. Inventar wird aktualisiert.');
       await this.refreshDeviceInventory();
       try { return await action(); }
       catch (retryError) {
         if (isUnknownDeviceError(retryError)) {
-          this.inventoryReady = false;
-          this.lastDeviceError = 'Ein konfiguriertes Alexa-Gerät fehlt auch nach Aktualisierung.';
+          const target = retryError.target || (targets.length === 1 ? targets[0] : '');
+          if (target && this.missingTargets.size < 100) this.missingTargets.add(String(target).slice(0, 200));
         }
         throw retryError;
       }
@@ -1453,10 +1464,10 @@ export class TtsService {
     if (!text || typeof text !== 'string') {
       throw new Error('TTS braucht einen Text im Request-Body.');
     }
-    if (await this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.tryNativeSequence(type, text, targets, volume)))) {
+    if (await this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.tryNativeSequence(type, text, targets, volume)), targets)) {
       return this.recordDelivery(targets.map((device) => ({ device, ok: true })), type);
     }
-    return await this.runForTargets(targets, (device) => this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.exec(device, type, text, volume))), type);
+    return await this.runForTargets(targets, (device) => this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.exec(device, type, text, volume)), [device]), type);
   }
 
   async sendCommandToTargets(type, value, targets) {
@@ -1468,10 +1479,10 @@ export class TtsService {
   }
 
   async sendCommandToTargetsOnce(type, value, targets) {
-    if (await this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.tryNativeCommand(type, value, targets)))) {
+    if (await this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.tryNativeCommand(type, value, targets)), targets)) {
       return this.recordDelivery(targets.map((device) => ({ device, ok: true })), type);
     }
-    return await this.runForTargets(targets, (device) => this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.exec(device, type, value))), type);
+    return await this.runForTargets(targets, (device) => this.withDeviceRecovery(() => this.withAuthRetry(`tts-${type}`, () => this.exec(device, type, value)), [device]), type);
   }
 
   async withAuthRetry(reason, action) {
@@ -1698,6 +1709,7 @@ export class TtsService {
   }
 
   recordDelivery(results, type) {
+    for (const result of results) if (result.ok) this.missingTargets.delete(result.device);
     const failed = results.filter((result) => !result.ok);
     const status = !failed.length ? 'sent' : failed.length < results.length ? 'partial' : failed.some((result) => result.unconfirmed) ? 'unconfirmed' : 'error';
     this.lastDelivery = { at: new Date().toISOString(), type, status, requested: results.length, confirmed: results.length - failed.length, failed: failed.length };
@@ -1721,6 +1733,17 @@ export class TtsService {
 
       if (type === 'speak') {
         await this.sendNativeSequence(this.parallelNode(devices.map((device) => this.speakNode(text, device))), sender);
+        return true;
+      }
+
+      if (type === 'curatedtts') {
+        const nodes = devices.map((device) => {
+          const node = this.remote.createSequenceNode?.('curatedtts', 'confirmations', device.serialNumber, device.customerId);
+          if (!node || node.operationPayload?.deviceSerialNumber !== device.serialNumber) throw new Error('Bestätigungsphrase für dieses Ziel nicht verfügbar.');
+          node.operationPayload.locale = this.getLocale();
+          return node;
+        });
+        await this.sendNativeSequence(this.parallelNode(nodes), sender);
         return true;
       }
 
@@ -1823,7 +1846,10 @@ export class TtsService {
     const nodes = [];
     await Promise.all(devices.map(async (device) => {
       const previousVolume = await this.readCurrentVolume(device);
-      if (!Number.isFinite(previousVolume)) return;
+      if (!Number.isFinite(previousVolume)) {
+        this.handlers.addEvent?.({ type: 'tts-volume', status: 'warning', devices: [device.serialNumber], text: 'Vorherige Lautstärke unbekannt; keine Wiederherstellung für dieses Gerät geplant.' });
+        return;
+      }
       nodes.push(this.volumeNode(previousVolume, device));
     }));
     return nodes.length ? this.parallelNode(nodes) : null;
@@ -1837,7 +1863,10 @@ export class TtsService {
         : typeof remote?.getMediaPromise === 'function'
           ? await withTimeout(remote.getMediaPromise(device.raw || device), MEDIA_VOLUME_TIMEOUT_MS, 'Media-Status Timeout')
           : null;
-      return normalizeVolume(media?.volume, NaN);
+      const value = media?.volume;
+      if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return NaN;
+      const volume = Number(value);
+      return volume >= 0 && volume <= 100 ? Math.round(volume) : NaN;
     } catch (error) {
       if (isAuthError(error)) throw error;
       return NaN;
@@ -1847,28 +1876,28 @@ export class TtsService {
   resolveNativeDevices(targets) {
     const devices = [];
     const seen = new Set();
-    for (const target of targets) {
-      const expanded = this.expandNativeDevice(target);
-      if (!expanded.length) throw Object.assign(new Error('Unknown Device or Serial number'), { code: 'UNKNOWN_DEVICE' });
-      for (const device of expanded) {
+    const visiting = new Set();
+    const visit = (target) => {
+      const device = this.findNativeDevice(target);
+      if (!device) throw Object.assign(new Error('Unknown Device or Serial number'), { code: 'UNKNOWN_DEVICE', target });
+      const serial = device.serialNumber || target;
+      if (seen.has(serial)) return;
+      if (visiting.has(serial) || visiting.size >= 32) throw new Error('Ungültige Alexa-Gruppenstruktur.');
+      if (Array.isArray(device.clusterMembers) && device.clusterMembers.length) {
+        visiting.add(serial);
+        for (const member of device.clusterMembers) visit(member);
+        visiting.delete(serial);
+      } else {
         const native = this.toNativeDevice(device, target);
         if (!native) throw Object.assign(new Error('Alexa-Gerätedaten sind unvollständig.'), { code: 'UNKNOWN_DEVICE' });
-        if (seen.has(native.serialNumber)) continue;
+        if (seen.has(native.serialNumber)) return;
         seen.add(native.serialNumber);
         devices.push(native);
       }
-    }
+      seen.add(serial);
+    };
+    for (const target of targets) visit(target);
     return devices;
-  }
-
-  expandNativeDevice(target, depth = 1) {
-    const device = this.findNativeDevice(target);
-    if (!device) throw Object.assign(new Error('Unknown Device or Serial number'), { code: 'UNKNOWN_DEVICE' });
-    const members = Array.isArray(device.clusterMembers) ? device.clusterMembers : [];
-    if (members.length && depth > 0) {
-      return members.flatMap((member) => this.expandNativeDevice(member, depth - 1));
-    }
-    return [device];
   }
 
   findNativeDevice(target) {
@@ -1995,7 +2024,7 @@ export class TtsService {
 
   normalizeDevices(devices) {
     if (Array.isArray(devices)) {
-      return devices.map((device) => String(device).trim()).filter(isConfiguredDevice);
+      return configuredDeviceList(devices);
     }
     const device = String(devices || '').trim();
     return isConfiguredDevice(device) ? [device] : [];
@@ -2516,10 +2545,11 @@ function getDependencyInstallDir() {
   return process.cwd();
 }
 
+export { firstNonEmpty as firstDeviceList };
 function firstNonEmpty(...lists) {
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
-    const devices = list.map((device) => String(device).trim()).filter(isConfiguredDevice);
+    const devices = configuredDeviceList(list);
     if (devices.length) return devices;
   }
   return [];
@@ -2531,5 +2561,5 @@ function isConfiguredDevice(device) {
 }
 
 function configuredDeviceList(value) {
-  return Array.isArray(value) ? value.map((device) => String(device).trim()).filter(isConfiguredDevice) : [];
+  return Array.isArray(value) ? [...new Set(value.map((device) => String(device ?? '').trim()).filter(isConfiguredDevice))] : [];
 }

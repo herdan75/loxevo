@@ -1,6 +1,9 @@
 services:
   loxevo:
-    build: .
+    build:
+      context: .
+      args:
+        VCS_REF: ${VCS_REF:-unknown}
     image: loxevo:local
     container_name: loxevo
     restart: unless-stopped

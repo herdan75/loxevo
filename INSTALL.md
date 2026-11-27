@@ -1,6 +1,6 @@
 # Installation
 
-> **Stand: 1.0.31 auf develop.** Vor einem Update die Geräte-ID-Migration und den [Prüfstatus](docs/validation-1.0.31.md) beachten. Der echte Alexa-Langzeittest ist noch erforderlich. Der Auswahlassistent verwendet die gespeicherten Miniserver-Zugangsdaten; bestehende Befehle und Geräte-IDs werden nicht automatisch ersetzt. 1.0.31 ergänzt Lichtkreise, ohne vorhandene Einstellungen zu migrieren.
+> **Stand: 1.0.32 auf develop.** Beim Update von 1.0.31 ist keine Konfigurationsmigration nötig. Die Rückmeldetexte bleiben gespeichert; für ein gesprochenes „OK“ den Modus **Wie im einzelnen Befehl eingestellt (auch „OK“)** wählen. Bei älteren Installationen die Geräte-ID-Migration unter [Updates](#updates) beachten. [Prüfumfang und Grenzen](docs/validation-confirmations.md).
 
 Diese Anleitung beschreibt den Docker-Weg. Private Daten werden erst nach der Installation lokal im Ordner `data/` angelegt oder über die Web-UI eingetragen.
 
@@ -116,7 +116,7 @@ cd /mnt/docker/loxevo
 git fetch origin
 git switch develop
 git pull --ff-only origin develop
-docker compose up -d --build --force-recreate
+VCS_REF=$(git rev-parse HEAD) docker compose up -d --build --force-recreate
 git log --oneline -1
 docker compose ps
 docker compose logs --tail=80 loxevo
@@ -125,6 +125,8 @@ docker compose logs --tail=80 loxevo
 Die Dateien in `data/` bleiben dabei erhalten. Warten, bis der Container `healthy` meldet; bei Port 8080 zusätzlich `curl -s http://127.0.0.1:8080/health` prüfen. Health bestätigt den HTTP-Dienst, nicht automatisch eine gültige Alexa-Anmeldung oder hörbare TTS-Ausgabe.
 
 Wenn der optionale Host-Helper bereits installiert ist, nach Beenden einer laufenden Gerätesuche auch `sudo sh tools/install-discovery-helper.sh` ausführen. Ein Docker-Neubau aktualisiert den separat auf dem LoxBerry installierten Helper nicht.
+
+Bei geänderter Helper-Datei oder Unit startet der Installer den Dienst neu. Der kurze SHA-256-Wert unter **Wartung → Systemprüfung** bezeichnet den beim Helper-Start geladenen Stand. Der Build-Commit ist sichtbar, wenn beim Docker-Bau wie oben `VCS_REF` angegeben wurde. Der Standardport ist 8080; ein explizites `PORT` in der Containerumgebung hat Vorrang vor `server.port`, ohne den gespeicherten Wert zu ersetzen. Der Healthcheck verwendet den tatsächlich geöffneten Port.
 
 `data/alexa-device-ids.json` anschließend mitsichern. Befehlsschlüssel sind Geräteidentitäten; zum Umbenennen Anzeige- und Sprachnamen ändern. Ein Rollback auf alten Code muss mit dessen passendem alten Datenstand erfolgen. Details stehen unter [Migration und Rollback](docs/stability-validation.md#migration-und-rollback).
 
@@ -159,6 +161,8 @@ In der Web-UI unter `Wartung` kann ein Backup der Einstellungen exportiert werde
 Nach einem Export speichert LoxEvo im Datenordner einen kleinen Backup-Status mit dem Zeitpunkt und einem Hash der backup-relevanten Einstellungen. Dadurch kann die Statuskontrolle später anzeigen, ob seit dem letzten Export ein neues Backup empfohlen ist. Backup-relevant sind Loxone-Zugang, Befehle, Räume, Alexa-Bridge, Gerätesuche, TTS, Geräteauswahl, Lautstärken und Server-Einstellungen. Dry-Run/Live-Modus wird dabei bewusst ignoriert.
 
 Beim Import werden Konfiguration und ID-Konflikte geprüft. LoxEvo legt eine Sicherung der aktuellen Konfiguration im Datenordner an und spielt danach die importierte Konfiguration ein. Wenn das Backup eine Cookie-Datei enthält, wird diese ebenfalls wiederhergestellt. Ältere Backups ohne Geräte-ID-Block bleiben nutzbar; kollidierende Zuordnungen werden abgelehnt statt ersetzt.
+
+Bei einem gewöhnlichen Schreibfehler während des Imports werden vorherige Inhalte wiederhergestellt; das ersetzt keine private Datensicherung gegen Stromausfall oder einen defekten Datenträger.
 
 ## Neuinstallation oder Rücksetzen
 
@@ -222,7 +226,7 @@ docker compose logs loxevo
 
 `alexa-remote2 ist nicht installiert`:
 
-Im Docker-Image von 1.0.31 ist `alexa-remote2@8.1.1` enthalten. Tritt die Meldung auf, zuerst Branch, Commit und Image-Neubau prüfen. Ohne Docker `npm ci` ausführen. Nicht auf eine beliebige andere AlexaRemote-Version wechseln.
+Im Docker-Image von 1.0.32 ist `alexa-remote2@8.1.1` enthalten. Tritt die Meldung auf, zuerst Branch, Commit und Image-Neubau prüfen. Ohne Docker `npm ci` ausführen. Nicht auf eine beliebige andere AlexaRemote-Version wechseln.
 
 `Alexa-Cookie konnte nicht gelesen werden`:
 

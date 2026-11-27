@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, chmod, stat, open, rename, rm } from 'node:fs/promises';
+import { access, chmod, stat, open, readFile, rename, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
@@ -34,6 +34,32 @@ export function writePrivateFile(filePath, data, label = 'Datei') {
 
 export async function flushPrivateWrites() {
   await Promise.allSettled([...pendingWrites.values()]);
+}
+
+// Snapshot before the first replacement. Individual writes already use atomic rename.
+export async function replacePrivateFiles(entries, write = writePrivateFile) {
+  const snapshots = await Promise.all(entries.map(async ({ path }) => {
+    try { return await readFile(path); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  }));
+  let completed = 0;
+  try {
+    for (const { path, data, label } of entries) {
+      await write(path, data, label);
+      completed++;
+    }
+  } catch (error) {
+    const failures = [];
+    while (completed > 0) {
+      const i = --completed;
+      try {
+        if (snapshots[i] === null) await rm(entries[i].path, { force: true });
+        else await writePrivateFile(entries[i].path, snapshots[i], entries[i].label);
+      } catch { failures.push(entries[i].label); }
+    }
+    if (failures.length) throw new Error(`Rücknahme unvollständig: ${failures.join(', ')}. Datenträger prüfen und Sicherung verwenden.`);
+    throw error;
+  }
 }
 
 export function describeFileMode(mode) {

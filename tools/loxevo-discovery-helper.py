@@ -13,6 +13,7 @@ compose setup uses network_mode: host.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -28,6 +29,7 @@ BIND = os.environ.get("LOXEVO_DISCOVERY_BIND", "127.0.0.1")
 PORT = int(os.environ.get("LOXEVO_DISCOVERY_PORT", "18091"))
 TOKEN = os.environ.get("LOXEVO_DISCOVERY_TOKEN", "").strip()
 STATE_LOCK = threading.RLock()
+STARTED_REVISION = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 
 
 def run_command(*args: str) -> subprocess.CompletedProcess[str]:
@@ -104,6 +106,7 @@ def clear_state() -> None:
 def status_payload() -> dict[str, object]:
   return {
     "ready": True,
+    "revision": STARTED_REVISION,
     "services": service_status(),
     "portOwner": port_owner(),
     "state": read_state(),

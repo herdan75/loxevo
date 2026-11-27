@@ -22,6 +22,8 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+restart_needed=false
+if ! cmp -s "$HELPER_SRC" "$HELPER_DST"; then restart_needed=true; fi
 install -m 0755 "$HELPER_SRC" "$HELPER_DST"
 
 if [ ! -f "$ENV_PATH" ]; then
@@ -34,7 +36,9 @@ EOF
   chmod 0600 "$ENV_PATH"
 fi
 
-cat > "$UNIT_PATH" <<EOF
+unit_tmp=$(mktemp)
+trap 'rm -f "$unit_tmp"' EXIT
+cat > "$unit_tmp" <<EOF
 [Unit]
 Description=LoxEvo Alexa discovery helper
 After=network.target
@@ -50,6 +54,16 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
+if ! cmp -s "$unit_tmp" "$UNIT_PATH"; then
+  install -m 0644 "$unit_tmp" "$UNIT_PATH"
+  restart_needed=true
+fi
 systemctl daemon-reload
-systemctl enable --now loxevo-discovery-helper.service
+systemctl enable loxevo-discovery-helper.service
+if [ "$restart_needed" = true ]; then
+  systemctl restart loxevo-discovery-helper.service
+else
+  systemctl start loxevo-discovery-helper.service
+fi
+sha256sum "$HELPER_DST"
 systemctl status --no-pager loxevo-discovery-helper.service

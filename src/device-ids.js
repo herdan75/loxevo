@@ -34,6 +34,11 @@ export class DeviceIdRegistry {
 
   async import(stored) {
     if (!stored) return;
+    await this.persist(this.mergeImported(stored));
+  }
+
+  mergeImported(stored) {
+    if (!stored) return { ...this.ids };
     if (stored.version !== 1 || !stored.ids || typeof stored.ids !== 'object' || Array.isArray(stored.ids)) throw new Error('Ungültige Alexa-IDs im Backup.');
     const next = { ...this.ids };
     const used = new Set(Object.values(next));
@@ -47,18 +52,25 @@ export class DeviceIdRegistry {
         used.add(id);
       }
     }
-    await writePrivateFile(this.path, `${JSON.stringify({ version: 1, ids: next }, null, 2)}\n`, 'Alexa-ID-Datei');
-    this.ids = next;
+    return next;
   }
 
   async sync(commands) {
+    await this.persist(this.plan(commands));
+  }
+
+  plan(commands, imported) {
     if (!this.initialized || this.error) throw new Error(this.error || 'Alexa-IDs sind noch nicht initialisiert.');
-    const next = { ...this.ids };
+    const next = this.mergeImported(imported);
     const used = new Set(Object.values(next));
     // First migration uses exactly the previous ordering and collision algorithm.
     for (const [key] of Object.entries(commands || {}).filter(([, command]) => command?.enabled !== false && command?.alexaExpose !== false).sort(([a], [b]) => a.localeCompare(b))) {
       if (!Object.hasOwn(next, key)) next[key] = allocateLegacyDeviceId(key, used);
     }
+    return next;
+  }
+
+  async persist(next) {
     if (JSON.stringify(next) !== JSON.stringify(this.ids) || !Object.keys(next).length) {
       await writePrivateFile(this.path, `${JSON.stringify({ version: 1, ids: next }, null, 2)}\n`, 'Alexa-ID-Datei');
     }
@@ -66,4 +78,14 @@ export class DeviceIdRegistry {
   }
 
   get(key) { return this.error ? null : this.ids[key] || null; }
+
+  getKey(id) {
+    if (this.error) return null;
+    // load, import and sync replace the entire mapping after a successful update.
+    if (this.indexedIds !== this.ids) {
+      this.byId = new Map(Object.entries(this.ids).map(([key, value]) => [value, key]));
+      this.indexedIds = this.ids;
+    }
+    return this.byId.get(id) ?? null;
+  }
 }

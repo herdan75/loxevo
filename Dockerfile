@@ -28,13 +28,14 @@ COPY config.example.json ./config.example.json
 COPY --from=ssdp-helper-build /out/loxevo-ssdp-helper /app/bin/loxevo-ssdp-helper
 
 ENV CONFIG_PATH=/config/config.json
-ENV PORT=8080
+RUN mkdir -p /run/loxevo
+ENV LOXEVO_HEALTH_PORT_FILE=/run/loxevo/http-port
 ENV SSDP_HELPER_PATH=/app/bin/loxevo-ssdp-helper
 EXPOSE 8080/tcp
 EXPOSE 80/tcp
 EXPOSE 1900/udp
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- "http://127.0.0.1:${PORT}/health" >/dev/null || exit 1
+  CMD wget -qO- "http://127.0.0.1:$(cat "$LOXEVO_HEALTH_PORT_FILE")/health" >/dev/null || exit 1
 
 CMD ["node", "src/index.js"]

@@ -2,6 +2,16 @@
 
 Alle nennenswerten Änderungen an LoxEvo werden in dieser Datei gesammelt.
 
+## 1.0.32 - 2026-11-27
+
+- Pro Schaltbefehl wahlweise eigener Text oder Alexa-Bestätigungsphrase auf einem gewählten Echo oder den Standardzielen. Die Phrase ersetzt die Textausgabe, ohne den gespeicherten Text zu löschen. Ohne expliziten globalen Modus bleibt ein einfacher OK-Text stumm. Bei zeitnahen gleichgerichteten Aufträgen wird die generische Bestätigung pro erkanntem Echo nur einmal angefordert, auch wenn eine Gruppe und ein enthaltenes Einzelgerät als Ziele gewählt sind. Alexas eigene Antwort, explizite TTS-Meldungen und Alarme bleiben unabhängig.
+- Reguläre Loxone-Befehle ohne gültige Erfolgsantwort gelten als unbestätigt. Das RAM-Protokoll verbindet Schalten, Zeitmessung, Rückmeldeentscheidung und TTS-Ergebnis. Raw-Aufrufe behalten freie Antwortformate.
+- Bei unbekannter vorheriger Lautstärke wird der Alarm ohne erfundene Wiederherstellung ausgeführt. Fehlende Einzelziele werden getrennt von der Alexa-Anmeldung und vom Inventarstatus angezeigt.
+- Konfigurationsänderungen aus veralteten Browserfenstern werden abgelehnt, ohne Entwürfe zu verwerfen. Formular und JSON nutzen denselben Speicherablauf, mit sofortiger Rückmeldung vor den Statusabfragen. Bei einem Schreibfehler werden bereits ersetzte Importdateien zurückgenommen.
+- Unveränderte Helper-Installationen erfordern keinen Neustart; bei geänderter Datei wird der Dienst neu gestartet. Die Systemprüfung zeigt den aktiven Port und, sofern verfügbar, Build- und Helper-Stand.
+- Einzelne Hue-Geräte werden über ihre bestehende ID nachgeschlagen, ohne pro Anfrage alle Geräte zu sortieren. Das Protokoll trennt Wartezeit und Loxone-Aufruf von der optionalen TTS-Anfrage. Doppelte Zielkennungen und sich überschneidende native Alexa-Gruppen werden vor der Ausgabe aufgelöst.
+- Der Discovery-Helper muss eine gültige Statusantwort liefern. Abhängigkeiten der HTTP-Komponenten aktualisiert, ohne die getestete AlexaRemote-Version zu ändern. [Prüfung und Grenzen](docs/validation-confirmations.md).
+
 ## 1.0.31 - 2026-11-09
 
 - Loxone-Auswahlassistent: Dimmer sowie direkte Switch-/Dimmer-Unterelemente einer LightControllerV2 können als Ein/Aus-Entwurf übernommen werden. Dimmer schalten auf ihre letzte Helligkeit ein. Zusammengesetzte Steuerungsadressen einschließlich Groß-/Kleinschreibung des Eingangszusatzes bleiben als vollständige Raw-Ein-/Aus-Pfade erhalten; bestehende UUID-Verarbeitung und gespeicherte Befehle bleiben unverändert.

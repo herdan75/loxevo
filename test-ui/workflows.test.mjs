@@ -21,11 +21,11 @@ const fixture = () => ({
   server: { name: 'LoxEvo', port: 8080 },
   loxone: { baseUrl: 'http://miniserver.invalid', username: 'fixture', password: 'fixture', dryRun: true },
   alexaBridge: { enabled: false, advertisePort: 80 },
-  tts: { enabled: false, cookieFile: '/config/Node.txt', defaultDevices: [], allDevices: [], alarmDevices: [] },
+  tts: { enabled: false, allowCommandAnnouncements: true, cookieFile: '/config/Node.txt', defaultDevices: [], allDevices: [], alarmDevices: [] },
   commands: Object.fromEntries(Array.from({ length: 42 }, (_, i) => [`test_${i}`, {
-    label: `Test ${i}`, voiceName: `Test ${i}`, category: ['Licht', 'Lüftung', 'Rollladen', 'Reinigung'][i % 4],
-    enabled: true, room: 'test', function: 'light', action: 'ein', extra: { retained: true },
-    confirmation: { enabled: true, text: 'OK', extra: { retained: true } },
+    label: `Test ${i}`, voiceName: `Test ${i}`, category: ['Lüftung', 'Rollladen', 'Licht', 'Reinigung'][i % 4],
+    enabled: true, room: 'test', function: ['lueftung', 'rollladen', 'light', 'reinigung'][i % 4], action: 'ein', extra: { retained: true },
+    confirmation: { enabled: i % 4 !== 2, text: 'OK', extra: { retained: true } },
     loxone: { type: 'changeTo', uuid: '16aad661-0377-5ccb-ffffba27bfcae6ca', value: '1', offValue: '778', offUuid: 'aaaaaaaa-bbbb-cccc-dddddddddddddddd' }
   }]))
 });
@@ -69,16 +69,19 @@ test('UI regression workflows and responsive layouts', async (t) => {
   };
   await t.test('global speech preference survives reload without rewriting per-command confirmations', async () => {
     await reset();
-    assert.equal(await page.locator('#ttsCommandConfirmationMode').inputValue(), 'custom');
-    assert.equal(await page.evaluate(() => collectConfigFromForms().tts.commandConfirmationMode), undefined);
-    await page.evaluate(async () => {
-      ttsCommandConfirmationMode.value = 'alexa';
-      ttsCommandConfirmationMode.dispatchEvent(new Event('change', { bubbles: true }));
-      await saveConfig(saveBtn);
-    });
-    assert.deepEqual(persisted.commands.test_0.confirmation, fixture().commands.test_0.confirmation);
-    await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
-    assert.equal(await page.locator('#ttsCommandConfirmationMode').inputValue(), 'alexa');
+    assert.equal(await page.locator('#ttsCommandConfirmationMode').isChecked(), true);
+    assert.equal(await page.evaluate(() => collectConfigFromForms().tts.allowCommandAnnouncements), true);
+    for (const allowed of [false, true]) {
+      await page.evaluate(async value => {
+        ttsCommandConfirmationMode.checked = value;
+        ttsCommandConfirmationMode.dispatchEvent(new Event('change', { bubbles: true }));
+        await saveConfig(saveBtn);
+      }, allowed);
+      assert.equal(persisted.tts.allowCommandAnnouncements, allowed);
+      for (const key of ['test_0', 'test_2']) assert.deepEqual(persisted.commands[key].confirmation, fixture().commands[key].confirmation);
+      await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
+      assert.equal(await page.locator('#ttsCommandConfirmationMode').isChecked(), allowed);
+    }
   });
   await t.test('global policy and per-command output have distinct labels and read-only help', async () => {
     await reset();
@@ -88,22 +91,44 @@ test('UI regression workflows and responsive layouts', async (t) => {
         for (let node = field.closest('details'); node; node = node.parentElement.closest('details')) node.open = true;
       }
     });
-    const rule = page.getByRole('combobox', { name: 'Ansageregel für alle Alexa-Befehle', exact: true });
-    assert.equal(await rule.inputValue(), 'custom');
+    const rule = page.getByRole('checkbox', { name: 'Ansagen aus Befehlskarten erlauben', exact: true });
+    assert.equal(await rule.isChecked(), true);
     const globalInfo = page.getByRole('button', { name: 'Ansageregel für alle Alexa-Befehle erklären' });
     await globalInfo.click();
-    assert.match(await page.getByRole('tooltip').innerText(), /Vorrang vor den Befehlskarten/);
+    assert.match(await page.getByRole('tooltip').innerText(), /Freitext, Alexa-Phrase oder keine Ansage/);
     await page.keyboard.press('Escape');
     assert.equal(await globalInfo.getAttribute('aria-expanded'), 'false');
     const card = page.locator('[data-command-original="test_0"]');
     assert.equal(await card.getByRole('combobox', { name: 'LoxEvo-Ansage für diesen Befehl', exact: true }).inputValue(), 'text');
     assert.equal(await card.getByRole('combobox', { name: 'Ausgabe auf (Echo oder Gruppe)', exact: true }).inputValue(), '');
     const info = card.getByRole('button', { name: 'Ansage und Ausgabeziel für diesen Befehl erklären' });
+    await info.scrollIntoViewIfNeeded();
+    await info.focus();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await info.press('Enter');
     assert.match(await page.getByRole('tooltip').innerText(), /nicht automatisch das angesprochene Echo/);
     await page.keyboard.press('Escape');
     assert.equal(await info.getAttribute('aria-expanded'), 'false');
     assert.equal(await page.evaluate(() => configDirty), false);
+  });
+  await t.test('a muted light card retains its text and can be enabled, saved and reloaded', async () => {
+    await reset();
+    const card = page.locator('[data-command-original="test_2"]');
+    const kind = card.locator('.command-confirmation-kind');
+    assert.equal(await kind.inputValue(), '');
+    await page.evaluate(() => {
+      showView('configView');
+      for (let node = document.querySelector('[data-command-original="test_2"]'); node; node = node.parentElement.closest('details')) node.open = true;
+    });
+    await kind.selectOption('text');
+    const input = card.locator('.command-confirmation-text');
+    assert.equal(await input.inputValue(), 'OK');
+    await input.fill('Licht ist an.');
+    await page.evaluate(() => saveConfig(saveBtn));
+    await page.reload(); await page.waitForFunction(() => savedConfigSnapshot !== null);
+    assert.equal(await kind.inputValue(), 'text');
+    assert.equal(await input.inputValue(), 'Licht ist an.');
+    assert.equal(persisted.commands.test_6.confirmation.enabled, false);
   });
   await t.test('phrase and text are exclusive; a saved OK survives switching and reload', async () => {
     await reset();

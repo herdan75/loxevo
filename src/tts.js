@@ -94,7 +94,7 @@ export class TtsService {
   requiresRestart(nextConfig) {
     const authSettings = (root) => {
       const settings = { ...root.tts };
-      for (const key of ['defaultDevices', 'allDevices', 'alarmDevices', 'defaultVolume', 'alarmVolume', 'ignoreZeroText', 'commandConfirmationMode']) delete settings[key];
+      for (const key of ['defaultDevices', 'allDevices', 'alarmDevices', 'defaultVolume', 'alarmVolume', 'ignoreZeroText', 'commandConfirmationMode', 'allowCommandAnnouncements']) delete settings[key];
       return JSON.stringify({ settings, ownIp: root.alexaBridge?.advertiseIp });
     };
     return authSettings(this.rootConfig) !== authSettings(nextConfig);

@@ -1,6 +1,6 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { CONFIRMATION_MODES, hasCommandOffTarget, isCommandType, isValidLoxoneUuid, readCommandTarget, resolveCommandKey, normalizeCommandKey as normalizeConfigCommandKey } from './command-utils.js';
+import { CONFIRMATION_MODES, hasCommandOffTarget, isCommandType, isGenericConfirmationText, isLightCommand, isValidLoxoneUuid, readCommandTarget, resolveCommandKey, normalizeCommandKey as normalizeConfigCommandKey } from './command-utils.js';
 import { writePrivateFile } from './file-security.js';
 
 const DEFAULT_CONFIG_PATH = './config.json';
@@ -63,6 +63,9 @@ export function validateConfig(config, options = {}) {
     if (value !== undefined && (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string'))) throw new Error(`tts.${key} muss eine Liste von Gerätekennungen sein.`);
   }
   const strictCommandValidation = options.strictCommandValidation !== false;
+  if (config.tts?.allowCommandAnnouncements !== undefined && typeof config.tts.allowCommandAnnouncements !== 'boolean') {
+    throw new Error('tts.allowCommandAnnouncements muss ein Wahrheitswert sein.');
+  }
   if (config.tts?.commandConfirmationMode !== undefined && !CONFIRMATION_MODES.includes(config.tts.commandConfirmationMode)) {
     throw new Error('Ungültiger Modus für Alexa-Befehlsrückmeldungen.');
   }
@@ -210,6 +213,11 @@ export function normalizeConfig(config) {
   config.discovery.helperToken ||= '';
   config.discovery.helperTimeoutMs = Number(config.discovery.helperTimeoutMs || 5000);
   config.tts ||= {};
+  // The new switch also identifies migrated configs, so a later opt-in survives reloads.
+  const migrateAnnouncements = config.tts.allowCommandAnnouncements === undefined;
+  const legacyTextFilter = [undefined, 'custom'].includes(config.tts.commandConfirmationMode);
+  if (migrateAnnouncements) config.tts.allowCommandAnnouncements = config.tts.commandConfirmationMode !== 'alexa';
+  delete config.tts.commandConfirmationMode;
   config.tts.authRefreshIntervalHours = numberInRange(config.tts.authRefreshIntervalHours, 24, 1, 168);
   config.tts.usePushConnection = config.tts.usePushConnection === true;
   config.tts.loginProxyAutoReconnect = config.tts.loginProxyAutoReconnect !== false;
@@ -255,10 +263,10 @@ export function normalizeConfig(config) {
       if (confirmationEnabled) {
         command.confirmation = {
           ...confirmation,
-          enabled: true,
+          enabled: !(migrateAnnouncements && (isLightCommand(command) || (legacyTextFilter && confirmation.kind !== 'phrase' && isGenericConfirmationText(confirmationText || 'OK')))),
           ...(confirmationText || confirmation.kind !== 'phrase' ? { text: confirmationText || 'OK' } : {})
         };
-      } else {
+      } else if (confirmation.enabled !== false) {
         delete command.confirmation;
       }
     }

@@ -1,6 +1,6 @@
 # LoxBerry Docker Deployment
 
-> **Stand: 1.0.32 auf develop.** Beim Update von 1.0.31 ist keine Konfigurationsmigration nötig. Für den Build-Commit und den optionalen Host-Helper siehe [Update-Anleitung](../INSTALL.md#updates). Ein erfolgreicher Build ersetzt keinen Test auf dem eigenen LoxBerry. [Prüfumfang und Grenzen](validation-confirmations.md).
+> **Stand: 1.0.33 auf develop.** Die Ansageregel wird automatisch übernommen. Erkannten Lichtkarten wird einmalig **Keine zusätzliche Ansage** zugewiesen; das lässt sich in jeder Karte wieder ändern. Für den Build-Commit und den optionalen Host-Helper siehe [Update-Anleitung](../INSTALL.md#updates). Ein erfolgreicher Build ersetzt keinen Test auf dem eigenen LoxBerry. [Prüfumfang und Grenzen](validation-confirmations.md).
 
 Diese Anleitung beschreibt den kontrollierten Test von LoxEvo auf dem LoxBerry. Neue Installation und Branch-Wechsel sind in [INSTALL.md](../INSTALL.md) beschrieben. `main` wird mit diesem Update nicht verändert.
 
@@ -151,7 +151,7 @@ docker compose down
 
 `alexa-remote2 ist nicht installiert`
 
-Version 1.0.32 enthält das Paket bereits. Branch, Commit und Image-Neubau prüfen; keine beliebige andere AlexaRemote-Version installieren. Ohne Docker die Pakete mit `npm ci` aus dem Lockfile installieren.
+Version 1.0.33 enthält das Paket bereits. Branch, Commit und Image-Neubau prüfen; keine beliebige andere AlexaRemote-Version installieren. Ohne Docker die Pakete mit `npm ci` aus dem Lockfile installieren.
 
 `Alexa-Cookie konnte nicht gelesen werden`
 

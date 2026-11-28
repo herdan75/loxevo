@@ -231,6 +231,7 @@ export class AlexaBridgeService {
         const request = { on: requestedState, at: now };
         this.requestedStates.set(id, request);
         const options = { offTarget: commandRequest.offTarget === true };
+        if (commandRequest.commandKey !== device.commandKey) options.sourceCommandKey = device.commandKey;
         const execute = this.handlers.captureCommand?.(commandRequest.commandKey, options, requestedState) || (() => this.handlers.executeCommand(commandRequest.commandKey, options));
         const pending = this.deviceExecutions.get(id) || Promise.resolve();
         const execution = pending.catch(() => {}).then(async () => {

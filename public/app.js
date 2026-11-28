@@ -3068,7 +3068,7 @@ function populateForms() {
   ttsProxyPort.value = config.tts?.proxyPort || '';
   ttsDefaultVolume.value = config.tts?.defaultVolume ?? 40;
   ttsAlarmVolume.value = config.tts?.alarmVolume ?? 100;
-  ttsCommandConfirmationMode.value = config.tts?.commandConfirmationMode ?? 'custom';
+  ttsCommandConfirmationMode.checked = config.tts?.allowCommandAnnouncements !== false;
   updateTtsVolumeLabels();
   ttsDefaultDevices.value = listToLines(config.tts?.defaultDevices);
   ttsAllDevices.value = listToLines(config.tts?.allDevices);
@@ -3379,7 +3379,7 @@ function createCommandCard(commandKey, command) {
         <label class="command-confirmation-target">Ausgabe auf (Echo oder Gruppe)<select class="command-confirmation-device"></select></label>
         <label class="checkbox-row inline command-confirmation-more"><input type="checkbox">Weitere Geräte anzeigen</label>
       </div>
-      <span class="compact-help inline-help-text" hidden>Wenn die Regel für alle Befehle es erlaubt, spricht das gewählte Echo deinen Text oder eine Phrase, deren Wortlaut Alexa bestimmt. „Standard-TTS-Ziele“ verwendet die konfigurierten Geräte, nicht automatisch das angesprochene Echo.</span>
+      <span class="compact-help inline-help-text" hidden>Hier wählst du Freitext, Alexa-Phrase oder keine Ansage für diesen Befehl. Das gilt auch für Lichtbefehle. „Standard-TTS-Ziele“ verwendet die konfigurierten Geräte, nicht automatisch das angesprochene Echo.</span>
     </div>
   `;
   alexa.querySelector('.command-alexa-mode').value = command.alexaMode === 'action' ? 'action' : 'switch';
@@ -4014,9 +4014,7 @@ function collectConfigFromForms() {
   nextConfig.tts.proxyPort = ttsProxyPort.value ? numberInRange(ttsProxyPort.value, 0, 0, 65535) : 0;
   nextConfig.tts.defaultVolume = numberInRange(ttsDefaultVolume.value, 40);
   nextConfig.tts.alarmVolume = numberInRange(ttsAlarmVolume.value, 100);
-  if (ttsCommandConfirmationMode.value !== 'custom' || nextConfig.tts.commandConfirmationMode !== undefined) {
-    nextConfig.tts.commandConfirmationMode = ttsCommandConfirmationMode.value;
-  }
+  nextConfig.tts.allowCommandAnnouncements = ttsCommandConfirmationMode.checked;
   nextConfig.tts.defaultDevices = linesToDeviceList(ttsDefaultDevices.value);
   nextConfig.tts.allDevices = linesToDeviceList(ttsAllDevices.value);
   nextConfig.tts.alarmDevices = linesToDeviceList(ttsAlarmDevices.value);
@@ -4089,7 +4087,7 @@ function collectCommandFromCard(card, commandKey) {
     ...(alexaMode === 'action' ? { alexaMode: 'action' } : {}),
     ...(offCommand ? { offCommand } : {}),
     ...(alexaExpose ? {} : { alexaExpose: false }),
-    ...(kind ? { confirmation } : {}),
+    ...(kind ? { confirmation } : originalConfirmation.enabled !== undefined ? { confirmation: { ...originalConfirmation, enabled: false } } : {}),
     loxone: {
       ...originalTarget,
       type: loxoneType,

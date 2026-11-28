@@ -12,7 +12,7 @@ import { AlexaBridgeService, isSsdpPortInUseError } from '../src/alexa-bridge.js
 import { appendEvent, MAX_EVENTS, MAX_EVENT_BYTES } from '../src/event-buffer.js';
 import { LoxoneClient } from '../src/loxone.js';
 import { claimConfirmationTargets, planCommandConfirmation, createConfirmationBursts } from '../src/command-utils.js';
-import { validateConfig } from '../src/config.js';
+import { normalizeConfig, validateConfig } from '../src/config.js';
 import { DiscoveryControl } from '../src/discovery-control.js';
 import { createServer } from 'node:http';
 
@@ -27,15 +27,15 @@ async function fixture(t) {
 test('confirmation policy keeps configured texts and never reinitializes Alexa', async (t) => {
   const { service, root } = await fixture(t);
   const command = { confirmation: { enabled: true, text: 'OK' } };
-  assert.equal(planCommandConfirmation(command), null);
-  assert.deepEqual(planCommandConfirmation(command, 'configured'), { kind: 'text', text: 'OK', generic: true, device: null });
-  assert.equal(planCommandConfirmation(command, 'configured', true), null);
+  assert.equal(planCommandConfirmation(command).text, 'OK');
+  assert.deepEqual(planCommandConfirmation(command, true), { kind: 'text', text: 'OK', generic: true, device: null });
+  assert.equal(planCommandConfirmation(command, true, true), null);
   for (const text of ['OK', 'okay!', 'O. K.']) {
-    assert.equal(planCommandConfirmation({ confirmation: { enabled: true, text } }, 'custom'), null);
+    assert.equal(planCommandConfirmation({ confirmation: { enabled: true, text } }).text, text);
   }
   command.confirmation.text = 'OK, das Licht ist aus.';
-  assert.equal(planCommandConfirmation(command, 'custom').text, command.confirmation.text);
-  assert.equal(planCommandConfirmation(command, 'alexa'), null);
+  assert.equal(planCommandConfirmation(command).text, command.confirmation.text);
+  assert.equal(planCommandConfirmation(command, false), null);
   command.confirmation.enabled = false;
   assert.equal(planCommandConfirmation(command), null);
   const next = { ...root, commands: {}, loxone: { baseUrl: 'http://localhost' }, tts: { ...root.tts, commandConfirmationMode: 'custom' } };
@@ -43,16 +43,53 @@ test('confirmation policy keeps configured texts and never reinitializes Alexa',
   assert.doesNotThrow(() => validateConfig(next));
   next.tts.commandConfirmationMode = 'unexpected';
   assert.throws(() => validateConfig(next), /Modus/);
+  delete next.tts.commandConfirmationMode;
+  next.tts.allowCommandAnnouncements = false;
+  assert.equal(service.requiresRestart(next), false);
+  next.tts.allowCommandAnnouncements = 'false';
+  assert.throws(() => validateConfig(next), /Wahrheitswert/);
+});
+
+test('legacy muted text becomes a dormant card choice once; freetext, phrases, devices and global mute survive', () => {
+  for (const mode of [undefined, 'custom', 'configured', 'alexa']) {
+    const config = { tts: { commandConfirmationMode: mode }, commands: {} };
+    for (const [key, details] of Object.entries({ ok: { text: 'O. K.' }, free: { text: 'Lüftung läuft' }, phrase: { kind: 'phrase', text: 'OK' } })) {
+      config.commands[key] = { category: 'Lüftung', confirmation: { enabled: true, device: 'Echo', ...details } };
+    }
+    normalizeConfig(config);
+    assert.equal(config.tts.allowCommandAnnouncements, mode !== 'alexa');
+    assert.ok(!('commandConfirmationMode' in config.tts));
+    assert.deepEqual(config.commands.ok.confirmation, { enabled: ['configured', 'alexa'].includes(mode), text: 'O. K.', device: 'Echo' });
+    assert.equal(config.commands.free.confirmation.enabled, true);
+    assert.equal(config.commands.phrase.confirmation.enabled, true);
+    const snapshot = structuredClone(config); normalizeConfig(config); assert.deepEqual(config, snapshot);
+    config.commands.ok.confirmation.enabled = true; normalizeConfig(config);
+    assert.equal(config.commands.ok.confirmation.enabled, true);
+  }
+});
+
+test('migration disables only existing lighting card announcements and never overrides a later opt-in', () => {
+  for (const light of [{ category: ' LiChT ' }, { function: 'light' }, { function: 'LightControllerV2' }, { category: 'Beleuchtung' }]) {
+    for (const kind of ['text', 'phrase']) {
+      const other = { label: 'Licht aus im Namen', category: 'Reinigung', confirmation: { enabled: true, kind, text: 'Beliebiger Freitext' } };
+      const config = { commands: { light: structuredClone({ ...other, ...light }), other } };
+      normalizeConfig(config);
+      assert.deepEqual(config.commands.light.confirmation, { ...other.confirmation, enabled: false });
+      assert.equal(planCommandConfirmation(config.commands.light), null);
+      config.commands.light.confirmation.enabled = true;
+      const saved = JSON.parse(JSON.stringify(config)); normalizeConfig(saved);
+      assert.equal(planCommandConfirmation(saved.commands.light).kind, kind);
+      assert.equal(planCommandConfirmation(other).kind, kind);
+    }
+  }
 });
 
 test('an explicit phrase ignores the retained OK, never overrides mute and never needs a text', () => {
   for (const text of ['OK', 'Eigener Text', undefined]) {
     const command = { confirmation: { enabled: true, kind: 'phrase', device: ' K ', text } };
-    for (const mode of ['configured', 'custom']) {
-      assert.deepEqual(planCommandConfirmation(command, mode), { kind: 'phrase', generic: true, device: 'K' });
-      assert.equal(planCommandConfirmation(command, mode, true), null);
-    }
-    assert.equal(planCommandConfirmation(command, 'alexa'), null);
+    assert.deepEqual(planCommandConfirmation(command), { kind: 'phrase', generic: true, device: 'K' });
+    assert.equal(planCommandConfirmation(command, true, true), null);
+    assert.equal(planCommandConfirmation(command, false), null);
     command.confirmation.enabled = false;
     assert.equal(planCommandConfirmation(command), null);
   }

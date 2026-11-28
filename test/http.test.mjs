@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { createServer as httpServer } from 'node:http';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -116,7 +116,7 @@ test('existing version-1 admin passwords remain valid without weakening protecte
   const text = await response.text(); assert.ok(!text.includes(token)); assert.ok(!text.includes(adminRecord.key));
 });
 
-test('all lights off: every target switches, one OK starts immediately and speech never blocks switching', async (t) => {
+test('non-light group: every target switches, one OK starts immediately and speech never blocks switching', async (t) => {
   const count = 12;
   const paths = [];
   let slowResponse;
@@ -133,7 +133,7 @@ test('all lights off: every target switches, one OK starts immediately and speec
   config.tts = { ...config.tts, enabled: true, defaultDevices: ['Echo', 'Echo'], commandConfirmationMode: 'configured' };
   Object.assign(config.loxone, { dryRun: false, baseUrl: `http://127.0.0.1:${server.address().port}` });
   for (let i = 0; i < count; i++) config.commands['light_' + i] = {
-    label: 'Licht ' + i, enabled: true, confirmation: { enabled: true, text: 'OK' },
+    label: 'Lüfter ' + i, category: 'Lüftung', enabled: true, confirmation: { enabled: true, text: 'OK' },
     loxone: { type: 'direct', uuid: String(i).padStart(8, '0') + '-bbbb-cccc-dddddddddddddddd', value: 'on', offValue: 'off' }
   };
   async function save() {
@@ -167,7 +167,7 @@ test('all lights off: every target switches, one OK starts immediately and speec
   assert.equal(commandEvents.filter((e) => e.confirmation.includes('zusammengefasst')).length, count - 1);
   delete config.tts.commandConfirmationMode;
   await save(); await put(ids[0], true);
-  await until(async () => (await events()).some((e) => e.confirmation?.includes('Alexa überlassen')));
+  await until(async () => (await events()).some((e) => e.confirmation?.includes('keine Kartenansage')));
   assert.equal((output().match(/TEST_SPEAK/g) || []).length, 1);
   config.tts.commandConfirmationMode = 'configured'; html = true;
   await save(); await put(ids[0], false);
@@ -180,13 +180,68 @@ test('all lights off: every target switches, one OK starts immediately and speec
   config.loxone.dryRun = false; html = false;
   delete config.tts.commandConfirmationMode;
   config.commands.light_1.confirmation = { enabled: true, kind: 'phrase', device: 'Echo Küche', text: 'OK' };
-  const phraseId = ids.find((id) => lights[id].name === 'Licht 1');
+  const phraseId = ids.find((id) => lights[id].name === 'Lüfter 1');
   assert.ok(phraseId);
   await save(); await put(phraseId, true);
   await until(async () => (await events()).some((e) => e.type === 'alexa-confirmation' && e.text === 'Alexa-Bestätigungsphrase' && e.devices[0] === 'Echo Küche'));
   assert.ok(output().includes('TEST_PHRASE ["Echo Küche"]'));
   assert.equal((output().match(/TEST_PHRASE/g) || []).length, 1);
   assert.equal((output().match(/TEST_SPEAK/g) || []).length, 1);
+});
+
+test('migrated lights switch silently; opting one back in persists and works for on and shared off actions', async (t) => {
+  const paths = [];
+  const server = httpServer((req, res) => { paths.push(req.url); res.end('{"LL":{"Code":"200"}}'); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const { url, config, configPath, output } = await start(t, { speech: true });
+  Object.assign(config.loxone, { dryRun: false, baseUrl: 'http://127.0.0.1:' + server.address().port });
+  Object.assign(config.tts, { enabled: true, commandConfirmationMode: 'configured', defaultDevices: ['Echo'] });
+  for (const [key, changes, prefix] of [
+    ['kitchen', { category: 'LiChT', offCommand: 'scene' }, 'aaaaaaaa'],
+    ['hall', { function: 'beleuchtung' }, 'bbbbbbbb'],
+    ['scene', { category: 'Szene', alexaExpose: false }, 'cccccccc']
+  ]) {
+    config.commands[key] = { label: key, enabled: true, ...changes,
+      confirmation: { enabled: true, kind: key === 'kitchen' ? 'phrase' : 'text', text: 'Geschaltet' },
+      loxone: { type: 'direct', uuid: prefix + '-1111-2222-3333333333333333', value: 'on', ...(key === 'hall' ? { offValue: 'off' } : {}) }
+    };
+  }
+  const save = await fetch(url + '/api/config', { method: 'PUT', body: JSON.stringify(config) });
+  assert.equal(save.status, 200, await save.text());
+  const lights = await (await fetch(url + '/api/loxevo/lights')).json();
+  const ids = Object.keys(lights);
+  assert.equal(ids.length, 2);
+  const events = async () => (await (await fetch(url + '/api/events')).json()).filter(e => e.type === 'alexa-command' && e.status === 'sent');
+  for (const on of [true, false]) {
+    await Promise.all(ids.map(async id => assert.equal((await fetch(url + '/api/loxevo/lights/' + id + '/state',
+      { method: 'PUT', body: JSON.stringify({ on }) })).status, 200)));
+    const expected = on ? 2 : 4;
+    for (let i = 0; i < 100 && (await events()).length < expected; i++) await new Promise(r => setTimeout(r, 30));
+    assert.equal((await events()).length, expected);
+  }
+  assert.equal(paths.length, 4);
+  assert.ok(paths.some(path => path.includes('cccccccc-')), 'separate off command must still execute');
+  assert.ok((await events()).every(e => e.confirmation?.includes('keine Kartenansage')));
+  assert.doesNotMatch(output(), /TEST_(?:SPEAK|PHRASE)/);
+  const migrated = await (await fetch(url + '/api/config')).json();
+  assert.equal(migrated.commands.hall.confirmation.enabled, false);
+  assert.equal(migrated.commands.scene.confirmation.enabled, true);
+  migrated.commands.kitchen.confirmation.enabled = true;
+  const result = await fetch(url + '/api/config', { method: 'PUT', body: JSON.stringify(migrated) });
+  assert.equal(result.status, 200, await result.text());
+  const cold = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',
+    'import { loadConfig } from "./src/config.js"; console.log(JSON.stringify((await loadConfig()).commands));'],
+    { env: { ...process.env, CONFIG_PATH: configPath }, encoding: 'utf8' }));
+  assert.equal(cold.kitchen.confirmation.enabled, true);
+  assert.equal(cold.hall.confirmation.enabled, false);
+  const kitchen = ids.find(id => lights[id].name === 'kitchen');
+  for (const [n, on] of [true, false].entries()) {
+    await fetch(url + '/api/loxevo/lights/' + kitchen + '/state', { method: 'PUT', body: JSON.stringify({ on }) });
+    for (let i = 0; i < 100 && (output().match(/TEST_PHRASE/g) || []).length < n + 1; i++) await new Promise(r => setTimeout(r, 30));
+    assert.equal((output().match(/TEST_PHRASE/g) || []).length, n + 1);
+  }
+  assert.doesNotMatch(output(), /TEST_SPEAK/);
 });
 
 test('group switching sends no OK to the echo already assigned a phrase', async (t) => {

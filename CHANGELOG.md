@@ -2,9 +2,10 @@
 
 Alle nennenswerten Änderungen an LoxEvo werden in dieser Datei gesammelt.
 
-## Unveröffentlicht
+## 1.0.33 - 2026-11-28
 
-- Die Beschriftungen und Infobuttons unterscheiden die Ansageregel für alle Alexa-Befehle von der Ansage und dem Ausgabeziel eines einzelnen Befehls. Gespeicherte Einstellungen und Sprachausgabe bleiben unverändert.
+- Globale Kartenansagen haben nur noch zwei Zustände: **Ein** verwendet die Auswahl pro Karte, **Aus** unterbindet alle Kartenansagen. Ein bestehendes globales Aus bleibt beim Update erhalten. Normale TTS-Meldungen, Alarme und Alexas eigene Antwort sind unabhängig davon.
+- Beim Update werden erkannte Lichtkarten einmalig auf **Keine zusätzliche Ansage** gestellt, ohne Text, Ziel oder Alexa-Zuordnung zu löschen. Jede Lichtkarte lässt sich wieder aktivieren. Bei anderen Befehlen bleiben bisher stumme OK-Texte stumm.
 - **Ausgabe auf** in der Befehlskarte zeigt standardmässig nur benannte Echos, konfigurierte Gruppen und das gespeicherte Ziel. Weitere Geräte lassen sich pro Karte einblenden; bestehende Zuordnungen bleiben auch ohne Geräteinventar erhalten.
 
 ## 1.0.32 - 2026-11-27

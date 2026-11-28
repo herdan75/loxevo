@@ -1,6 +1,14 @@
 export const COMMAND_TYPES = ['changeTo', 'direct', 'pulse', 'raw'];
 export const CONFIRMATION_MODES = ['configured', 'custom', 'alexa'];
+// Hue presents every command as a light, including fans and vacuum scenes.
+const lighting = /^(?:licht(?:er|steuerung(?:en)?|stimmung(?:en)?)?|beleuchtung|lampen?|leuchten?|lamps?|light(?:s|ing)?|(?:central)?lightcontroller(?:v2)?)$/i;
+export function isLightCommand(command) {
+  return [command?.category, command?.function].some(value => typeof value === 'string' && lighting.test(value.trim()));
+}
 const genericConfirmation = /^(?:ok(?:ay)?|o\.\s*k\.)[.!]?$/i;
+export function isGenericConfirmationText(text) {
+  return genericConfirmation.test(text);
+}
 
 // Hue sends individual light updates without an Alexa utterance or group ID.
 export function createConfirmationBursts(windowMs = 2000) {
@@ -25,16 +33,15 @@ export function claimConfirmationTargets(burst, devices) {
   return pending;
 }
 
-export function planCommandConfirmation(command, mode = 'custom', dryRun = false) {
+export function planCommandConfirmation(command, allowed = true, dryRun = false) {
   const confirmation = command?.confirmation;
-  if (dryRun || !confirmation?.enabled || mode === 'alexa') return null;
+  if (dryRun || !confirmation?.enabled || !allowed) return null;
   if (confirmation.kind !== undefined && !['text', 'phrase'].includes(confirmation.kind)) return null;
   if (confirmation.device !== undefined && typeof confirmation.device !== 'string') return null;
   const device = confirmation.device?.trim() || null;
   if (confirmation.kind === 'phrase') return { kind: 'phrase', generic: true, device };
   const text = String(confirmation.text || 'OK').trim();
-  const generic = genericConfirmation.test(text);
-  return !text || (mode === 'custom' && generic) ? null : { kind: 'text', text, generic, device };
+  return text ? { kind: 'text', text, generic: isGenericConfirmationText(text), device } : null;
 }
 export const LOXONE_UUID_PATTERN = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-(?:[0-9a-f]{16}|[0-9a-f]{4}-[0-9a-f]{12}))$/i;
 

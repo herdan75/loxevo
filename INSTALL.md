@@ -1,6 +1,6 @@
 # Installation
 
-> **Stand: 1.0.32 auf develop.** Beim Update von 1.0.31 ist keine Konfigurationsmigration nötig. Die Rückmeldetexte bleiben gespeichert; für ein gesprochenes „OK“ den Modus **Befehlseinstellung inklusive „OK“** wählen. Bei älteren Installationen die Geräte-ID-Migration unter [Updates](#updates) beachten. [Prüfumfang und Grenzen](docs/validation-confirmations.md).
+> **Stand: 1.0.33 auf develop.** Global werden Kartenansagen erlaubt oder gesperrt. Beim Update sind Ansagen für erkannte Lichtkarten zunächst aus. Gespeicherte Texte und Ziele bleiben erhalten. Für einzelne Lichter in der Befehlskarte wieder **Eigener Text** oder **Alexa-Bestätigungsphrase** wählen und speichern. Bei älteren Installationen die Geräte-ID-Migration unter [Updates](#updates) beachten. [Prüfumfang und Grenzen](docs/validation-confirmations.md).
 
 Diese Anleitung beschreibt den Docker-Weg. Private Daten werden erst nach der Installation lokal im Ordner `data/` angelegt oder über die Web-UI eingetragen.
 
@@ -226,7 +226,7 @@ docker compose logs loxevo
 
 `alexa-remote2 ist nicht installiert`:
 
-Im Docker-Image von 1.0.32 ist `alexa-remote2@8.1.1` enthalten. Tritt die Meldung auf, zuerst Branch, Commit und Image-Neubau prüfen. Ohne Docker `npm ci` ausführen. Nicht auf eine beliebige andere AlexaRemote-Version wechseln.
+Im Docker-Image von 1.0.33 ist `alexa-remote2@8.1.1` enthalten. Tritt die Meldung auf, zuerst Branch, Commit und Image-Neubau prüfen. Ohne Docker `npm ci` ausführen. Nicht auf eine beliebige andere AlexaRemote-Version wechseln.
 
 `Alexa-Cookie konnte nicht gelesen werden`:
 

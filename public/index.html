@@ -296,15 +296,10 @@ sudo sh tools/install-discovery-helper.sh</code></pre>
             </label>
             <div class="option-label confirmation-policy-field">
               <div class="option-label-head">
-                <label for="ttsCommandConfirmationMode">Ansageregel für alle Alexa-Befehle</label>
+                <label class="checkbox-row inline"><input type="checkbox" id="ttsCommandConfirmationMode" aria-describedby="confirmationPolicyHelp">Ansagen aus Befehlskarten erlauben</label>
                 <button id="confirmationPolicyHelpBtn" type="button" class="info-button info-button-small" aria-expanded="false" aria-controls="confirmationPolicyHelp" aria-label="Ansageregel für alle Alexa-Befehle erklären">i</button>
               </div>
-              <select id="ttsCommandConfirmationMode" aria-describedby="confirmationPolicyHelp">
-                <option value="custom">Befehlseinstellung ohne reines „OK“</option>
-                <option value="configured">Befehlseinstellung inklusive „OK“</option>
-                <option value="alexa">Keine LoxEvo-Ansage</option>
-              </select>
-              <span id="confirmationPolicyHelp" hidden>Die Regel hat Vorrang vor den Befehlskarten und löst selbst keine Ansage aus. Ohne reines „OK“ bleibt der Text „OK“ stumm; andere Texte und gewählte Phrasen sind erlaubt. Alexas eigene Antwort, normale TTS-Meldungen und Alarme bleiben unverändert.</span>
+              <span id="confirmationPolicyHelp" hidden>Ein: Jede Befehlskarte bestimmt Freitext, Alexa-Phrase oder keine Ansage. Aus: LoxEvo sendet für keinen Schaltbefehl eine Ansage. Alexas eigene Antwort, separate TTS-Meldungen und Alarme bleiben unverändert.</span>
             </div>
             <label>
               Cookie-Datei

@@ -9,7 +9,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, prepareConfig } from './config.js';
 import { AlexaBridgeService, isSsdpPortInUseError } from './alexa-bridge.js';
-import { claimConfirmationTargets, planCommandConfirmation, createConfirmationBursts, isCommandType, readCommandTarget, resolveCommandKey } from './command-utils.js';
+import { claimConfirmationTargets, planCommandConfirmation, createConfirmationBursts, isCommandType, isLightCommand, readCommandTarget, resolveCommandKey } from './command-utils.js';
 import { loadLoxoneCatalog } from './loxone-catalog.js';
 import { DiscoveryControl } from './discovery-control.js';
 import { LoxoneClient } from './loxone.js';
@@ -2050,13 +2050,19 @@ function createTtsService() {
 
 async function executeAlexaBridgeCommand(commandKey, options = {}) {
   return executeConfiguredCommand(commandKey, 'alexa-command', { ...options, afterSuccess: (result) =>
-    triggerAlexaCommandConfirmation(result.key || commandKey, options.configSnapshot || config, result.dryRun, options.burst, options.requestId) });
+    triggerAlexaCommandConfirmation(result.key || commandKey, options.configSnapshot || config, result.dryRun, options.burst, options.requestId, options.sourceCommandKey) });
 }
 
-function triggerAlexaCommandConfirmation(commandKey, sourceConfig, dryRun, burst, requestId) {
+function triggerAlexaCommandConfirmation(commandKey, sourceConfig, dryRun, burst, requestId, sourceCommandKey) {
   const command = sourceConfig.commands?.[resolveCommandKey(sourceConfig.commands, commandKey)];
-  const plan = planCommandConfirmation(command, sourceConfig.tts?.commandConfirmationMode, dryRun);
-  if (!plan) return dryRun ? 'Kein LoxEvo-TTS: Dry-Run.' : 'Kein LoxEvo-TTS: Rückmeldung Alexa überlassen.';
+  const source = sourceCommandKey ? sourceConfig.commands?.[sourceCommandKey] : undefined;
+  // A shared non-light off action must not supply a different announcement for a light.
+  const card = isLightCommand(source) && !isLightCommand(command) ? source : command;
+  const plan = planCommandConfirmation(card, sourceConfig.tts?.allowCommandAnnouncements, dryRun);
+  if (!plan) {
+    if (dryRun) return 'Kein LoxEvo-TTS: Dry-Run.';
+    return sourceConfig.tts?.allowCommandAnnouncements === false ? 'Kein LoxEvo-TTS: Kartenansagen global gesperrt.' : 'Kein LoxEvo-TTS: keine Kartenansage.';
+  }
 
   if (!config.tts?.enabled || !tts.ready) return 'Kein LoxEvo-TTS: TTS nicht bereit.';
 

@@ -4,15 +4,17 @@
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![License: Source available](https://img.shields.io/badge/License-source--available-orange.svg)](LICENSE)
 
-> **Version 1.0.32 auf develop: Rückmeldungen nach Alexa-Schaltbefehlen**
+> **Version 1.0.33 auf develop: Kartenansagen global ein- oder ausschalten**
 >
-> Pro Befehl fordert LoxEvo entweder einen eigenen Text, eine Alexa-Phrase oder keine zusätzliche Ansage an. Alexas eigene Schaltantwort bleibt unabhängig. [Prüfumfang und Grenzen](docs/validation-confirmations.md) · [Update auf dem LoxBerry](INSTALL.md#updates).
+> Global gilt: **Ein** erlaubt die Ansage der jeweiligen Karte; **Aus** unterbindet alle Kartenansagen, ohne die Karten zu ändern. Alexas eigene Schaltantwort bleibt unabhängig. [Prüfumfang und Grenzen](docs/validation-confirmations.md) · [Update auf dem LoxBerry](INSTALL.md#updates).
 
 Eigene LoxBerry-Zentrale für Alexa, Echo-TTS und Loxone.
 
-### Update 1.0.32
+### Update 1.0.33
 
-Gespeicherte Befehlstexte und Gerätezuordnungen bleiben erhalten. Ohne expliziten Rückmeldemodus spricht LoxEvo ein einfaches „OK“ nach dem Schalten nicht mehr. Wer es weiterhin hören möchte, wählt unter **Konfiguration → Alexa TTS → Ansageregel für alle Alexa-Befehle** den Modus **Befehlseinstellung inklusive „OK“**. Bei normalen Lichtbefehlen verhindert **Keine zusätzliche Ansage** in der Befehlskarte eine zweite Antwort von LoxEvo. Normale TTS-Meldungen und Alarme sind davon nicht betroffen.
+Beim Übernehmen einer älteren Konfiguration stellt LoxEvo Lichtkarten anhand ihrer Rubrik oder Funktion (z. B. „Licht“ oder „Beleuchtung“) auf **Keine zusätzliche Ansage**. Text und Ausgabeziel bleiben gespeichert. Du kannst für jede Lichtkarte jederzeit wieder **Eigener Text** oder **Alexa-Bestätigungsphrase** wählen und speichern. Andere Befehle behalten ihr bisheriges Ansageverhalten. Normale TTS-Meldungen und Alarme bleiben unverändert.
+
+Ein bisheriges globales **Keine LoxEvo-Ansage** bleibt **Aus**. Die beiden früheren Modi mit Befehlseinstellungen werden zu **Ein**. War ein reines „OK“ vorher stumm, bleibt es in der betreffenden Karte deaktiviert. Einen neuen Freitext kannst du ohne Sonderregel für „OK“ wählen.
 
 ### Update 1.0.31
 
@@ -307,11 +309,7 @@ Pro Befehl kann ausserdem gesteuert werden, ob er als eigenes Alexa-Gerät angeb
 
 Wenn ein Aus-Befehl nicht als Alexa-Gerät angeboten wird, braucht Alexa trotzdem ein sichtbares Ziel für die Sprache. Für Sätze wie `Alexa, Licht Küche aus` empfiehlt sich entweder ein sichtbares Basis-Gerät `Licht Küche` mit passendem Aus-Befehl oder eine Alexa-Gruppe `Küche`, in der die sichtbaren Küchen-Geräte liegen.
 
-**Wer sagt „OK“?** Alexas eigene Antwort und die optionale Sprachausgabe von LoxEvo sind unabhängig. Unter **Konfiguration → Alexa TTS → Ansageregel für alle Alexa-Befehle** legst du fest, welche Ansagen aus den Befehlskarten erlaubt sind:
-
-- **Befehlseinstellung ohne reines „OK“** (Standard): Ein einfacher Text wie „OK“ oder „Okay“ bleibt gespeichert, wird aber nicht gesprochen. Ein individueller Text wie „Nachtbeleuchtung aktiviert“ oder eine ausdrücklich gewählte Phrase wird ausgegeben.
-- **Befehlseinstellung inklusive „OK“**: Wähle diesen Modus, wenn ein als eigener Text eingetragenes „OK“ gesprochen werden soll.
-- **Keine LoxEvo-Ansage**: LoxEvo sendet nach dem Schalten keine zusätzliche Ansage. Ob Alexa selbst spricht oder einen Ton ausgibt, bestimmt Alexa.
+**Wer spricht nach dem Schalten?** Unter **Konfiguration → Alexa TTS → Ansagen aus Befehlskarten erlauben** gibt es einen gemeinsamen Schalter. Ist er **ein**, entscheidet die jeweilige Karte. Ist er **aus**, sendet LoxEvo keine Kartenansagen; die Auswahl pro Karte bleibt gespeichert. Alexas eigene Schaltantwort ist davon unabhängig.
 
 Unter **LoxEvo-Ansage für diesen Befehl** ist genau eine Auswahl aktiv: **Keine zusätzliche Ansage**, **Eigener Text** oder **Alexa-Bestätigungsphrase**. Beide Sprachvarianten werden von LoxEvo angefordert. Bei der Phrase wählt Alexa den Wortlaut; dein gespeicherter Text wird nicht mitgesendet. Als Ziel kannst du ein Echo wählen oder die Standard-TTS-Ziele verwenden.
 
